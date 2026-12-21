@@ -3,12 +3,15 @@
 from __future__ import annotations
 
 from copy import deepcopy
+from datetime import datetime, timezone
 from pathlib import Path
 import re
 import sys
+import threading
 from typing import Any, Dict, List, Optional, Tuple
 
 from fastapi.testclient import TestClient
+from pymongo import ReturnDocument
 from pymongo.errors import DuplicateKeyError
 import pytest
 
@@ -28,12 +31,19 @@ class _UpdateResult:
 
 
 class InMemoryCollection:
-    """Minimal in-memory PyMongo collection double supporting Module 2.1 operations."""
+    """Thread-safe in-memory PyMongo collection double."""
 
     def __init__(self) -> None:
         self._docs: List[Dict[str, Any]] = []
         self._unique_fields: List[Tuple[str, ...]] = []
         self._counter = 1
+        self._lock = threading.Lock()
+
+    @staticmethod
+    def _norm_cmp(val: Any) -> Any:
+        if isinstance(val, datetime) and val.tzinfo is None:
+            return val.replace(tzinfo=timezone.utc)
+        return val
 
     def create_index(self, keys, unique: bool = False, **_kwargs) -> None:
         if unique:
@@ -56,9 +66,17 @@ class InMemoryCollection:
                         condition["$regex"], value, flags
                     ) is None:
                         return False
-                if "$gte" in condition and (value is None or value < condition["$gte"]):
+                if "$gt" in condition and (
+                    value is None or self._norm_cmp(value) <= self._norm_cmp(condition["$gt"])
+                ):
                     return False
-                if "$lte" in condition and (value is None or value > condition["$lte"]):
+                if "$gte" in condition and (
+                    value is None or self._norm_cmp(value) < self._norm_cmp(condition["$gte"])
+                ):
+                    return False
+                if "$lte" in condition and (
+                    value is None or self._norm_cmp(value) > self._norm_cmp(condition["$lte"])
+                ):
                     return False
                 if "$in" in condition and value not in condition["$in"]:
                     return False
@@ -124,12 +142,33 @@ class InMemoryCollection:
         ]
 
     def insert_one(self, document: Dict[str, Any]) -> None:
-        doc = deepcopy(document)
-        if "_id" not in doc:
-            doc["_id"] = f"mock_{self._counter}"
-            self._counter += 1
-        self._check_unique(doc)
-        self._docs.append(doc)
+        with self._lock:
+            doc = deepcopy(document)
+            if "_id" not in doc:
+                doc["_id"] = f"mock_{self._counter}"
+                self._counter += 1
+            self._check_unique(doc)
+            self._docs.append(doc)
+
+    def find_one_and_update(
+        self,
+        query: Dict[str, Any],
+        update: Dict[str, Any],
+        projection: Optional[Dict[str, int]] = None,
+        return_document: Any = ReturnDocument.BEFORE,
+    ) -> Optional[Dict[str, Any]]:
+        with self._lock:
+            for idx, doc in enumerate(self._docs):
+                if self._matches(doc, query):
+                    before = deepcopy(doc)
+                    updated = deepcopy(doc)
+                    if "$set" in update:
+                        updated.update(deepcopy(update["$set"]))
+                    self._check_unique(updated, ignore_index=idx)
+                    self._docs[idx] = updated
+                    target = updated if return_document == ReturnDocument.AFTER else before
+                    return self._apply_projection(target, projection)
+            return None
 
     def update_one(
         self,
@@ -137,27 +176,47 @@ class InMemoryCollection:
         update: Dict[str, Any],
         upsert: bool = False,
     ) -> _UpdateResult:
-        for idx, doc in enumerate(self._docs):
-            if self._matches(doc, query):
-                updated = deepcopy(doc)
+        with self._lock:
+            for idx, doc in enumerate(self._docs):
+                if self._matches(doc, query):
+                    updated = deepcopy(doc)
+                    if "$set" in update:
+                        updated.update(deepcopy(update["$set"]))
+                    self._check_unique(updated, ignore_index=idx)
+                    self._docs[idx] = updated
+                    return _UpdateResult(matched_count=1, modified_count=1)
+            if upsert:
+                new_doc = deepcopy(query)
+                if "$setOnInsert" in update:
+                    new_doc.update(deepcopy(update["$setOnInsert"]))
                 if "$set" in update:
-                    updated.update(deepcopy(update["$set"]))
-                self._check_unique(updated, ignore_index=idx)
-                self._docs[idx] = updated
-                return _UpdateResult(matched_count=1, modified_count=1)
-        if upsert:
-            new_doc = deepcopy(query)
-            if "$setOnInsert" in update:
-                new_doc.update(deepcopy(update["$setOnInsert"]))
-            if "$set" in update:
-                new_doc.update(deepcopy(update["$set"]))
-            if "_id" not in new_doc:
-                new_doc["_id"] = f"mock_{self._counter}"
-                self._counter += 1
-            self._check_unique(new_doc)
-            self._docs.append(new_doc)
+                    new_doc.update(deepcopy(update["$set"]))
+                if "_id" not in new_doc:
+                    new_doc["_id"] = f"mock_{self._counter}"
+                    self._counter += 1
+                self._check_unique(new_doc)
+                self._docs.append(new_doc)
+                return _UpdateResult(matched_count=0, modified_count=0)
             return _UpdateResult(matched_count=0, modified_count=0)
-        return _UpdateResult(matched_count=0, modified_count=0)
+
+    def update_many(
+        self,
+        query: Dict[str, Any],
+        update: Dict[str, Any],
+    ) -> _UpdateResult:
+        with self._lock:
+            matched = 0
+            modified = 0
+            for idx, doc in enumerate(self._docs):
+                if self._matches(doc, query):
+                    matched += 1
+                    updated = deepcopy(doc)
+                    if "$set" in update:
+                        updated.update(deepcopy(update["$set"]))
+                    self._check_unique(updated, ignore_index=idx)
+                    self._docs[idx] = updated
+                    modified += 1
+            return _UpdateResult(matched_count=matched, modified_count=modified)
 
 
 class InMemoryDatabase:

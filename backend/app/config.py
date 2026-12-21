@@ -55,6 +55,12 @@ class Settings(BaseSettings):
     max_cart_item_quantity: int = Field(
         default=50, ge=1, le=500, alias="MAX_CART_ITEM_QUANTITY"
     )
+    order_confirmation_ttl_minutes: int = Field(
+        default=10, ge=1, le=1440, alias="ORDER_CONFIRMATION_TTL_MINUTES"
+    )
+    high_value_confirmation_threshold_inr: float = Field(
+        default=2000.0, ge=0.0, alias="HIGH_VALUE_CONFIRMATION_THRESHOLD_INR"
+    )
 
     def is_mongodb_configured(self) -> bool:
         """Check whether a non-placeholder MongoDB URI is configured."""

@@ -248,6 +248,12 @@ def _save_cart_with_version(
     if getattr(result, "matched_count", 1) == 0:
         raise ConflictError("Cart was modified concurrently. Please retry your request.")
 
+    # Invalidate any pending order confirmations for this user since cart changed
+    target_db["order_confirmations"].update_many(
+        {"user_id": cart_doc["user_id"], "status": "PENDING"},
+        {"$set": {"status": "INVALIDATED", "invalidated_at": now}},
+    )
+
     return {
         **cart_doc,
         **update_fields,

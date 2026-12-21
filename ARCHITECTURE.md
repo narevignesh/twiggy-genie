@@ -1,6 +1,6 @@
 # Twiggy Genie — System Architecture
 
-> **Status Notice:** Phase 1 (scaffolding, MongoDB Atlas, dataset import, health checks) and Phase 2 Modules 2.1–2.4 (authentication & user profiles, restaurant APIs, menu & dish APIs, cart management) are implemented. Remaining Phase 2 modules, `/mcp` tools, Gemini AI agent, and React frontend are upcoming. **No services are deployed yet.**
+> **Status Notice:** Phase 1 (scaffolding, MongoDB Atlas, dataset import, health checks) and Phase 2 Modules 2.1–2.5 (authentication & user profiles, restaurant APIs, menu & dish APIs, cart management, order preview & confirmation) are implemented. Remaining Phase 2 modules, `/mcp` tools, Gemini AI agent, and React frontend are upcoming. **No services are deployed yet.**
 
 ---
 
@@ -13,7 +13,7 @@
 |    (Vercel)       | <----------------------------- |                                                   |
 +-------------------+          SSE / JSON            |  - REST APIs: backend/app/api/                    |
                                                      |      auth.py, profile.py, restaurants.py,         |
-                                                     |      menu.py, cart.py                             |
+                                                     |      menu.py, cart.py, orders.py                  |
                                                      |  - MCP Server (Streamable HTTP at /mcp, Phase 3): |
                                                      |      backend/app/mcp/                             |
                                                      |  - Health Checks: /, /health, /health/database    |
@@ -26,7 +26,7 @@
                                                      |     Shared Services: backend/app/services/        |
                                                      |      auth_service.py, profile_service.py,         |
                                                      |      restaurant_service.py, menu_service.py,      |
-                                                     |      cart_service.py                              |
+                                                     |      cart_service.py, order_service.py            |
                                                      |  (All MongoDB operations & critical domain rules) |
                                                      +-------------------------+-------------------------+
                                                                                |
@@ -66,6 +66,7 @@
     - `restaurants.py`: `/api/restaurants`, `/api/restaurants/{restaurant_id}`, `/api/restaurants/{restaurant_id}/availability`
     - `menu.py`: `/api/restaurants/{restaurant_id}/menu`, `/api/dishes/{dish_id}`
     - `cart.py`: `/api/cart`, `/api/cart/items`, `/api/cart/items/{dish_id}`
+    - `orders.py`: `/api/orders/preview`
   - Maps shared domain `ServiceError` subclasses (`401`, `403`, `404`, `409`, `422`, `503`) to JSON responses.
   - Will mount the MCP Streamable HTTP endpoint at `/mcp` (`backend/app/mcp/`) in Phase 3.
 - **Strict layering rule**:
@@ -87,6 +88,7 @@
 - `backend/tests/test_restaurants.py`: Search & regex-injection safety, city/cuisine/rating/price-band/veg-availability/open-closed filters, detail & availability endpoints, invalid/missing IDs, pagination/sorting, Haversine ETA calculation, invalid query parameters, and sanitized `503` database error handling.
 - `backend/tests/test_menu.py`: Restaurant menu retrieval, dish detail lookup, keyword & regex-injection safety, veg_type/jain_friendly/price/spice_level/exclude_allergens filters, sorting/pagination, invalid/missing IDs, invalid query parameters, and sanitized `503` database error handling.
 - `backend/tests/test_cart.py`: Empty & populated cart views, add/increment/update/remove/clear flows, single-restaurant conflict, closed restaurant & unavailable dish rejection, dish-restaurant mismatch, quantity boundary validation, decimal-safe pricing & live MongoDB price recalculation, configurable delivery-fee threshold, user ownership & isolation, unauthorized access (`401`), and sanitized `503` database error handling.
+- `backend/tests/test_order_preview.py`: Eligible order preview (without placing an order), empty cart & unauthenticated rejection, missing/closed restaurant & unavailable dish checks, live price & delivery-fee recalculation, dietary (veg/Jain) & conservative allergen (including missing allergen data) guardrails, budget validation, ₹2,000 confirmation threshold (below/equal/above), confirmation ownership, expiry, cart/price invalidation, single-use & tamper protection, and sanitized `503` database error handling.
 
 ### 4. Planned Components (Upcoming Phases)
 - **React Frontend (`frontend/`)**: Deployed separately on **Vercel**.

@@ -11,7 +11,8 @@
 - **Phase 2 — Module 2.2 (Complete)**: Restaurant search, filtering, availability, and delivery ETA APIs (`GET /api/restaurants`, `GET /api/restaurants/{restaurant_id}`, `GET /api/restaurants/{restaurant_id}/availability`).
 - **Phase 2 — Module 2.3 (Complete)**: Menu and dish APIs (`GET /api/restaurants/{restaurant_id}/menu`, `GET /api/dishes/{dish_id}`) with veg type, Jain-friendly, price, spice level, and allergen exclusion filters.
 - **Phase 2 — Module 2.4 (Complete)**: User-scoped cart management APIs (`GET /api/cart`, `POST /api/cart/items`, `PATCH /api/cart/items/{dish_id}`, `DELETE /api/cart/items/{dish_id}`, `DELETE /api/cart`) with single-restaurant enforcement and decimal-safe pricing.
-- **Upcoming**: Phase 2 Modules 2.5–2.7 (order preview/confirmation, order placement/tracking, full integration testing), Phase 3 (`/mcp` server & Gemini AI agent), and React frontend.
+- **Phase 2 — Module 2.5 (Complete)**: Order preview and confirmation workflow (`POST /api/orders/preview`) with dietary/allergen/budget guardrails and single-use expiring `confirmation_id` tokens (explicit confirmation required strictly above ₹2,000).
+- **Upcoming**: Phase 2 Modules 2.6–2.7 (order placement/tracking, full integration testing), Phase 3 (`/mcp` server & Gemini AI agent), and React frontend.
 
 ---
 
@@ -100,6 +101,23 @@ All cart endpoints require `Authorization: Bearer <token>` and are strictly scop
 - **Duplicate Dish Rule**: Adding a dish already in the cart increments its quantity (up to `MAX_CART_ITEM_QUANTITY=50`).
 - **Server-Side Decimal Pricing**: Prices are always read from MongoDB `dishes` using `Decimal` (`ROUND_HALF_UP` to 2 decimal places). Client-supplied price fields are rejected.
 - **Delivery Fee Policy (Configurable)**: Empty carts have `0.00` delivery fee. Non-empty carts use `DELIVERY_FEE_INR` (default `30.00` INR) unless `subtotal >= FREE_DELIVERY_THRESHOLD_INR` (default `500.00` INR), in which case delivery is `0.00` INR. Currency defaults to `INR`.
+
+---
+
+## Module 2.5: Order Preview & Confirmation
+
+### Endpoint
+
+| Method | Path | Description |
+| :--- | :--- | :--- |
+| `POST` | `/api/orders/preview` | Validate cart, diet, allergens, and budget; compute totals & ETA; issue a single-use `confirmation_id` without placing an order |
+
+### Guardrails & Confirmation Rules
+
+- **Diet & Allergens**: Validates every cart item against the user's `user_profiles` (`veg`, `egg`, `nonveg`, `jain`, and `allergens`) using live MongoDB dish records. Missing/uncertain `allergens` data is rejected conservatively when the user has allergen restrictions. Conflicting previews are rejected (`422`) without modifying the cart.
+- **Budget**: When `profile.budget` is configured, previews whose server-calculated `grand_total > budget` are rejected (`422`) showing both totals. No default budget is invented if unset.
+- **₹2,000 Confirmation Gate**: `requires_explicit_confirmation` is `true` only when `grand_total > 2000.00` (`false` when `<= 2000.00`, including exactly `2000.00`).
+- **Confirmation ID Lifecycle**: Cryptographically random (`CONF_...`), stored server-side in `order_confirmations`, bound to `user_id`, `cart_id`, `cart_version`, and SHA-256 `snapshot_hash`, single-use, expires after `ORDER_CONFIRMATION_TTL_MINUTES` (default `10` minutes), and automatically invalidated if the cart or dish prices change.
 
 ---
 
