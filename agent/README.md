@@ -1,16 +1,64 @@
 # Twiggy Genie — Gemini AI Agent
 
-The Gemini AI conversational agent lives inside the unified backend package at `backend/app/agent/` alongside the FastAPI REST API (`backend/app/api/`) and FastMCP Streamable HTTP server (`/mcp` in `backend/app/mcp/`).
+The Gemini AI conversational ordering agent is implemented inside the unified backend at [`backend/app/agent/`](../backend/app/agent/__init__.py) alongside the FastAPI REST API (`backend/app/api/`) and FastMCP Streamable HTTP server (`/mcp` in `backend/app/mcp/`).
 
-## Implemented Modules (`backend/app/agent/`)
+## Overview & Model Configuration
 
-- `guardrails.py`: Prompt-injection defense for untrusted catalog data, strict explicit order confirmation parsing (`is_explicit_order_confirmation`), same-turn `place_order` blocking, and `> ₹2,000` (`explicit_confirmed=True`) enforcement.
-- `mcp_client.py`: Authenticated `MCPToolClient` connecting to `/mcp` via Streamable HTTP (`httpx.ASGITransport` + `streamable_http_client`) using the authenticated user's Bearer JWT without ever persisting or exposing tokens to Gemini.
-- `orchestrator.py`: Multi-turn `run_agent_chat()` loop using the official `google-genai` SDK (`client.aio.models.generate_content`) with native function declarations from `/mcp`, user profile context, rate-limit/provider error handling (`429` / `503`), and session persistence via `agent_session_service.py`.
+- **SDK:** Official `google-genai` SDK (`client.aio.models.generate_content`) with native function calling.
+- **Configured Model:** `gemini-3.5-flash-lite` (read from `GEMINI_MODEL` in [`backend/app/config.py`](../backend/app/config.py#L44)).
+- **API Key:** Read from `GEMINI_API_KEY` (`SecretStr`, never logged, committed, or forwarded to clients).
+- **Iteration Cap:** `AGENT_MAX_TOOL_ITERATIONS` (default `8`, bounds `1`–`20`) caps tool-calling rounds per chat turn.
 
-## REST Endpoints (`backend/app/api/agent.py`)
+## Architecture & Core Components
 
-- `POST /api/agent/chat` — Send a natural-language ordering message (with optional `session_id`) using Bearer JWT authentication.
-- `GET /api/agent/sessions` — List conversation sessions owned by the authenticated user.
-- `GET /api/agent/sessions/{session_id}` — Inspect session history and tool trace for the authenticated owner.
-- `DELETE /api/agent/sessions/{session_id}` — Delete a user-owned conversation session.
+| Component | File | Responsibility |
+| :--- | :--- | :--- |
+| **Orchestrator** | [`orchestrator.py`](../backend/app/agent/orchestrator.py) | `run_agent_chat()` loads user profile & session history, converts `/mcp` tool schemas to `types.FunctionDeclaration`, executes Gemini `generate_content` tool loop, enforces guardrails, saves turn, and handles errors safely (`429` / `503`). |
+| **MCP Client** | [`mcp_client.py`](../backend/app/agent/mcp_client.py) | `MCPToolClient` opens an authenticated Streamable HTTP `ClientSession` against `/mcp` using `httpx.ASGITransport(app=app)` and forwards the caller's Bearer JWT without exposing it to Gemini or persisting it. |
+| **Guardrails** | [`guardrails.py`](../backend/app/agent/guardrails.py) | `build_system_instruction()`, `is_explicit_order_confirmation()`, `validate_place_order_guardrail()`, `sanitize_untrusted_text()`, and `wrap_tool_output_for_model()`. |
+| **Session Service** | [`agent_session_service.py`](../backend/app/services/agent_session_service.py) | User-scoped persistence in MongoDB collection `agent_sessions` (`session_id` unique index, `user_id` index, max `40` retained messages, pending confirmation tracking). |
+| **REST Router** | [`api/agent.py`](../backend/app/api/agent.py) | Authenticated `/api/agent/*` endpoints forwarding validated `current_user["id"]` and Bearer token to `run_agent_chat()`. |
+
+### How Tool Declarations & Context Work
+
+1. `MCPToolClient.list_tools()` fetches the live tool definitions registered on FastMCP (`/mcp`) for the authenticated session.
+2. Each MCP tool (`name`, `description`, `inputSchema`) is converted into a `google.genai.types.FunctionDeclaration(parameters_json_schema=...)`.
+3. `get_user_profile()` supplies saved `diet`, `allergens`, `budget`, and `city` into the system instruction (`build_system_instruction()`).
+4. Tool responses from `search_restaurants`, `get_menu`, `view_cart`, and `preview_order` pass through `wrap_tool_output_for_model()` / `sanitize_untrusted_text()` to redact prompt-injection phrases and fence catalog text as untrusted data.
+
+## Safety Guardrails & Authentication
+
+- **Bearer JWT Auth & User Isolation:** Every `/api/agent/*` route requires a valid JWT (`get_current_user`). Cross-user `session_id` access returns `403 Forbidden`. Model-supplied `user_id` arguments are rejected (`blocked_by_guardrail=True`), and raw JWTs are scrubbed from tool arguments and never saved in `agent_sessions` or Gemini history.
+- **Preview-Before-Place:** `place_order` is blocked programmatically unless a prior turn generated a `pending_confirmation` via `preview_order`. Same-turn `preview_order` + `place_order` is rejected.
+- **Explicit Order Confirmation:** `is_explicit_order_confirmation()` rejects vague affirmations (`"looks good"`, `"ok"`, `"sounds good"`) and negated replies (`"don't"`, `"wait"`, `"cancel"`).
+- **High-Value Orders (`> ₹2,000`):** When `pending_confirmation.requires_explicit_confirmation` is `True`, `place_order` is blocked unless `explicit_confirmed=True` after explicit confirmation.
+- **Provider & Config Error Handling:** Missing `GEMINI_API_KEY` or provider errors map to sanitized `503 Service Unavailable`; upstream rate limits (`APIError(429)`) map to HTTP `429`. Inside `orchestrator.py`, `AgentServiceError` is deferred past `MCPToolClient.__aexit__` so `anyio` task groups exit cleanly without wrapping domain errors in `ExceptionGroup`.
+
+## REST Endpoints (`/api/agent`)
+
+| Method | Endpoint | Auth | Purpose |
+| :--- | :--- | :--- | :--- |
+| `POST` | `/api/agent/chat` | Bearer JWT | Run one conversational turn (`message`, optional `session_id`) -> returns `AgentChatResponse` with `reply`, `tools_called`, `requires_confirmation`, `pending_confirmation_id`, `clarification_requested`. |
+| `GET` | `/api/agent/sessions` | Bearer JWT | List all conversation sessions belonging strictly to the authenticated user. |
+| `GET` | `/api/agent/sessions/{session_id}` | Bearer JWT | Retrieve message history and tool traces for one user-owned session (`403` if another user, `404` if missing). |
+| `DELETE` | `/api/agent/sessions/{session_id}` | Bearer JWT | Delete one user-owned conversation session (`204 No Content`). |
+
+## Running, Evaluating & Testing the Agent
+
+```powershell
+# 1. Start the unified FastAPI + MCP + Agent backend locally
+.\.venv\Scripts\python.exe -m uvicorn app.main:app --app-dir backend --reload
+
+# 2. Run automated Module 2.9 agent tests (scripted Gemini double + real /mcp + InMemoryDatabase)
+.\.venv\Scripts\python.exe -m pytest backend\tests\test_agent.py -v
+
+# 3. Run deterministic 40-intent offline evaluation against live /api/agent/chat + /mcp + guardrails
+.\.venv\Scripts\python.exe backend\scripts\evaluate_agent.py
+
+# 4. Run optional live Gemini API smoke test (requires valid GEMINI_API_KEY in backend/.env)
+$env:RUN_LIVE_GEMINI_TESTS = "1"
+.\.venv\Scripts\python.exe -m pytest backend\tests\test_agent.py -k live_gemini_smoke -v
+Remove-Item Env:RUN_LIVE_GEMINI_TESTS -ErrorAction SilentlyContinue
+```
+
+> **Evaluation Distinction:** `evaluate_agent.py` uses a deterministic offline Gemini double against live FastAPI + `/mcp` + `InMemoryDatabase` (`40/40` intents, `6/6` clarification prompts, `40/40` guardrails, `114/114` MCP calls) to test orchestration/guardrail logic reproducibly without paid quota. Only `test_agent_live_gemini_smoke` calls the real Google Gemini API (`gemini-3.5-flash-lite`).

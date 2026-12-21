@@ -1,0 +1,13 @@
+# AI Usage Log — Twiggy Genie
+
+This document records where AI coding assistance was used across Twiggy Genie while maintaining human engineering oversight, verification, and security controls.
+
+## Summary of AI Assistance
+
+| Area | How AI Assistance Was Used | Human Oversight & Verification |
+| :--- | :--- | :--- |
+| **Phase 1 Scaffolding & Data Import** | Assisted in structuring `backend/app/`, ZIP path-traversal guards, bulk upsert dataset importer (`import_dataset.py`), and verification scripts. | Dataset (`120` restaurants, `3,000` dishes, `40` intents) inspected directly; real MongoDB Atlas import & connectivity verified by execution. |
+| **Architecture & Backend Modules (2.1–2.8)** | Assisted in drafting Pydantic schemas, FastAPI routers, shared service modules, FastMCP `/mcp` integration, and MongoDB transaction / rollback patterns. | Every REST endpoint, MCP tool name, business rule (`> ₹2,000` confirmation, atomic `find_one_and_update`, Decimal INR math), and auth scope (`mcp:tools`) was audited and tested. |
+| **Gemini Agent Integration (Module 2.9)** | Assisted in implementing `google-genai` native function calling orchestration, Streamable HTTP `MCPToolClient`, programmatic `place_order` confirmation gates, and session persistence. | Prompt-injection boundaries, explicit confirmation checks, live `gemini-3.5-flash-lite` API smoke testing, and key/secret exclusion verified directly. |
+| **Automated Tests & Evaluators** | Assisted in writing isolated `pytest` suites (`conftest.py` `InMemoryDatabase` + FastAPI `TestClient`), `verify_atlas_integration.py`, `evaluate_backend_intents.py`, and `evaluate_agent.py`. | Test assertions and outputs verified directly via command runs; offline scripted doubles and live external tests are documented separately without fabricated results. |
+| **Documentation** | Assisted in auditing and updating `README.md`, `ARCHITECTURE.md`, `agent/README.md`, `docs/PHASE1_SETUP.md`, and `backend/.env.example`. | Documentation claims cross-checked against source code, git commits, secret scans, and actual test execution output. |

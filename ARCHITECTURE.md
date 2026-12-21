@@ -1,104 +1,173 @@
 # Twiggy Genie — System Architecture
 
-> **Status Notice:** Phase 1 (scaffolding, MongoDB Atlas, dataset import, health checks) and Phase 2 Modules 2.1–2.8 (authentication & user profiles, restaurant APIs, menu & dish APIs, cart management, order preview & confirmation, order placement/tracking/cancellation/history, backend testing/validation, and unified `/mcp` Streamable HTTP server) are implemented. Gemini AI agent (`agent/`) and React frontend (`frontend/`) are upcoming. **No services are deployed yet.**
+> **Status Notice:** Phase 1 (scaffolding, MongoDB Atlas connection, dataset import, health checks) and Phase 2 Modules 2.1–2.9 (authentication & user profiles, restaurant APIs, menu & dish APIs, cart management, order preview & confirmation, order placement/tracking/cancellation/history, backend testing/validation, `/mcp` Streamable HTTP server, and Gemini AI conversational agent) are implemented in `backend/`. **The React frontend (`frontend/`) is not yet started, and no services are deployed yet.**
 
 ---
 
-## High-Level Combined Deployment Architecture
+## High-Level System Architecture
 
-```text
-+-------------------+          HTTPS / JSON          +---------------------------------------------------+
-|                   | -----------------------------> |       Single FastAPI Application (Render)         |
-|  React Frontend   |                                |         backend/app/main.py                       |
-|    (Vercel)       | <----------------------------- |                                                   |
-+-------------------+          SSE / JSON            |  - REST APIs: backend/app/api/                    |
-                                                     |      auth.py, profile.py, restaurants.py,         |
-                                                     |      menu.py, cart.py, orders.py                  |
-                                                     |  - MCP Server (Streamable HTTP at /mcp):          |
-                                                     |      backend/app/mcp/ (auth.py, server.py)       |
-                                                     |  - Health Checks: /, /health, /health/database    |
-                                                     +-------------------------+-------------------------+
-                                                                               |
-                                                                 calls shared  |
-                                                                business logic |
-                                                                               v
-                                                     +---------------------------------------------------+
-                                                     |     Shared Services: backend/app/services/        |
-                                                     |      auth_service.py, profile_service.py,         |
-                                                     |      restaurant_service.py, menu_service.py,      |
-                                                     |      cart_service.py, order_service.py            |
-                                                     |  (All MongoDB operations & critical domain rules) |
-                                                     +-------------------------+-------------------------+
-                                                                               |
-                                       +---------------------------------------+---------------------------------------+
-                                       |                                                                               |
-                                       v                                                                               v
-                        +------------------------------+                                                +------------------------------+
-                        |       Gemini AI Agent        |                                                |        MongoDB Atlas         |
-                        |         (agent/)             |                                                |   Database: twiggy_genie     |
-                        |                              |                                                |                              |
-                        |  - gemini-3.5-flash-lite     |                                                |  Collections:                |
-                        |  - Dietary & allergen checks |                                                |   - users                    |
-                        |  - Prompt-injection defense  |                                                |   - user_profiles            |
-                        |  - Calls MCP tools at /mcp   |                                                |   - restaurants              |
-                        +------------------------------+                                                |   - dishes                   |
-                                                                                                        |   - carts                    |
-                                                                                                        |   - orders                   |
-                                                                                                        |   - order_confirmations      |
-                                                                                                        |   - order_status_history     |
-                                                                                                        +------------------------------+
+All backend capabilities—REST APIs, Streamable HTTP MCP server (`/mcp`), Gemini AI agent orchestrator, and shared domain services—execute inside one FastAPI application (`backend/app/main.py`) backed by MongoDB Atlas (`twiggy_genie`) and Google's Gemini API (`gemini-3.5-flash-lite`).
+
+```mermaid
+flowchart TD
+    UserClient["User / External MCP Client"]
+    FutureUI["Future React Frontend (Vercel - Not Started)"]
+    FastAPIApp["Single FastAPI Application (backend/app/main.py)"]
+    REST["REST APIs (backend/app/api/)"]
+    MCP["MCP Server at /mcp (backend/app/mcp/)"]
+    Agent["Gemini Agent Orchestrator (backend/app/agent/)"]
+    Services["Shared Domain Services (backend/app/services/)"]
+    GeminiAPI["Google Gemini API (gemini-3.5-flash-lite)"]
+    MongoDB["MongoDB Atlas (Database: twiggy_genie)"]
+
+    FutureUI -.->|"Planned HTTPS/JSON"| FastAPIApp
+    UserClient -->|"HTTPS + Bearer JWT"| FastAPIApp
+    FastAPIApp --> REST
+    FastAPIApp --> MCP
+    FastAPIApp --> Agent
+    REST -->|"Validated user_id"| Services
+    MCP -->|"TokenVerifier user_id (mcp:tools)"| Services
+    Agent -->|"Async generate_content + tool declarations"| GeminiAPI
+    Agent -->|"Streamable HTTP + Bearer JWT (MCPToolClient)"| MCP
+    Agent -->|"Session persistence (agent_sessions)"| Services
+    Services -->|"PyMongo + Transactions / Fallbacks"| MongoDB
 ```
 
 ---
 
-## Implemented Backend Layers (Phase 2: Modules 2.1 & 2.2)
+## Request, MCP Tool-Calling & Confirmation Flows
 
-### 1. Unified FastAPI + MCP Backend (`backend/`)
-- Hosted as a **single Render Web Service** using:
+### Gemini Agent Multi-Turn Order Confirmation Lifecycle
+
+```mermaid
+sequenceDiagram
+    participant U as Authenticated User
+    participant API as POST /api/agent/chat
+    participant G as guardrails.py
+    participant LLM as Gemini API (gemini-3.5-flash-lite)
+    participant MCP as FastMCP (/mcp)
+    participant S as order_service.py
+    participant DB as MongoDB Atlas
+
+    U->>API: Message + Bearer JWT (+ optional session_id)
+    API->>S: Load agent_sessions & user_profiles
+    API->>MCP: Initialize session & list 8 tool schemas
+    API->>LLM: System instruction + history + declarations
+    LLM-->>API: Tool call: preview_order()
+    API->>MCP: Forward preview_order() with Bearer JWT
+    MCP->>S: generate_order_preview(user_id)
+    S->>DB: Validate open restaurant, live prices, diet, allergens, budget
+    S->>DB: Insert single-use confirmation_id (10m TTL)
+    S-->>MCP: OrderPreviewResponse (requires_explicit_confirmation if total > Rs 2000)
+    MCP-->>API: Tool output (wrapped with UNTRUSTED_CATALOG_OR_ORDER_DATA boundary)
+    API-->>U: Present summary + ask explicit confirmation
+
+    Note over U,API: Same-turn place_order or vague "looks good" is blocked by guardrails.py
+
+    U->>API: "Confirm order"
+    LLM-->>API: Tool call: place_order(confirmation_id, explicit_confirmed)
+    API->>G: validate_place_order_guardrail() passes
+    API->>MCP: Invoke place_order()
+    MCP->>S: place_order() atomic confirmation find_one_and_update
+    S->>DB: Transaction/rollback: insert orders + order_status_history + clear matching cart version
+    S-->>API: OrderResponse (PLACED)
+    API-->>U: Final confirmation & persisted order ID
+```
+
+---
+
+## Backend Layer Architecture (`backend/`)
+
+### 1. Single Application Entry Point (`backend/app/main.py`)
+- Intended deployment target: a **single Render Web Service**:
   ```bash
   uvicorn app.main:app --app-dir backend --host 0.0.0.0 --port $PORT
   ```
-- **Single entry point** (`backend/app/main.py`):
-  - Initializes required MongoDB unique and lookup indexes on startup (`lifespan`) when configured.
-  - Serves health checks (`/`, `/health`, `/health/database`).
-  - Mounts REST API routers from `backend/app/api/`:
-    - `auth.py`: `/api/auth/register`, `/api/auth/login`, `/api/auth/me`
-    - `profile.py`: `/api/profile` (`GET`, `PUT`, `PATCH`)
-    - `restaurants.py`: `/api/restaurants`, `/api/restaurants/{restaurant_id}`, `/api/restaurants/{restaurant_id}/availability`
-    - `menu.py`: `/api/restaurants/{restaurant_id}/menu`, `/api/dishes/{dish_id}`
-    - `cart.py`: `/api/cart`, `/api/cart/items`, `/api/cart/items/{dish_id}`
-    - `orders.py`: `/api/orders/preview`, `/api/orders`, `/api/orders/{order_id}`, `/api/orders/{order_id}/tracking`, `/api/orders/{order_id}/status`, `/api/orders/{order_id}/cancel`
-    - `agent.py`: `/api/agent/chat`, `/api/agent/sessions`, `/api/agent/sessions/{session_id}`
-  - Maps shared domain `ServiceError` subclasses (`401`, `403`, `404`, `409`, `422`, `429`, `503`) to JSON responses.
-  - Mounts the MCP Streamable HTTP endpoint at `/mcp` (`backend/app/mcp/server.py`, `auth.py`) inside the same FastAPI process and `lifespan` (`_DynamicMCPASGIApp`).
-  - Integrates the Gemini AI conversational agent (`backend/app/agent/`: `guardrails.py`, `mcp_client.py`, `orchestrator.py`) using `google-genai` native function calling over `/mcp` with user-scoped conversation persistence (`agent_session_service.py` on `agent_sessions`).
-- **Strict layering rule**:
-  - Both REST API routes (`backend/app/api/`) and MCP tools (`backend/app/mcp/server.py`) **call the same shared service functions** in `backend/app/services/` (`auth_service.py`, `profile_service.py`, `restaurant_service.py`, `menu_service.py`, `cart_service.py`, `order_service.py`).
-  - MCP tools **never directly access MongoDB**; `TwiggyTokenVerifier` validates Bearer JWTs using `decode_access_token()` and `get_user_by_id()`, and all tool inputs enforce `extra="forbid"` so `user_id` cannot be spoofed.
-- **Validation & Security**:
-  - Request/response validation via Pydantic schemas (`backend/app/schemas/`).
-  - Query inputs are strictly validated and regex-escaped (`re.escape`) to prevent MongoDB operator injection; internal `_id` fields are projected out; database errors never leak connection URIs or credentials; restaurant `description` fields are treated strictly as untrusted data.
+- **Lifespan management (`lifespan`):**
+  - When `MONGODB_URI` is configured, initializes MongoDB indexes (`ensure_auth_indexes`, `ensure_cart_indexes`, `ensure_order_confirmation_indexes`, `ensure_order_indexes`, `ensure_agent_session_indexes`).
+  - Refreshes and runs `_mcp_asgi_app.refresh()` (`StreamableHTTPSessionManager.run()`), then closes the singleton PyMongo client on shutdown.
+- **Health endpoints:** `/`, `/health`, `/health/database`.
+- **REST routers (`backend/app/api/`):**
+  - `auth.py`: `/api/auth/register`, `/api/auth/login`, `/api/auth/me`
+  - `profile.py`: `/api/profile` (`GET`, `PUT`, `PATCH`)
+  - `restaurants.py`: `/api/restaurants`, `/api/restaurants/{restaurant_id}`, `/api/restaurants/{restaurant_id}/availability`
+  - `menu.py`: `/api/restaurants/{restaurant_id}/menu`, `/api/dishes/{dish_id}`
+  - `cart.py`: `/api/cart`, `/api/cart/items`, `/api/cart/items/{dish_id}`
+  - `orders.py`: `/api/orders/preview`, `/api/orders`, `/api/orders/{order_id}`, `/api/orders/{order_id}/tracking`, `/api/orders/{order_id}/status`, `/api/orders/{order_id}/cancel`
+  - `agent.py`: `/api/agent/chat`, `/api/agent/sessions`, `/api/agent/sessions/{session_id}`
+- **Domain exception handler:** Maps shared `ServiceError` subclasses (`401`, `403`, `404`, `409`, `422`, `429`, `503`) cleanly to JSON without leaking database URIs, keys, or stack traces.
+- **MCP mount:** Mounts `/mcp` (`_DynamicMCPASGIApp`) after all REST routers.
 
-### 2. Restaurant ETA & Availability Logic (`backend/app/services/restaurant_service.py`)
-- Computes dish availability counts (`total_dishes`, `veg_dish_count`, `jain_friendly_count`, `has_veg`) from `dishes` via indexed `restaurant_id` lookup.
-- Computes `prep_minutes` from the rounded average of the restaurant's dish `prep_minutes` (default `20` if no dishes).
-- When `lat` and `lng` are provided, computes Haversine `distance_km` and `travel_minutes = max(5, round((distance_km / 25.0) * 60 + 5))` (`eta_basis = "distance_based"`). Otherwise uses `travel_minutes = 15` (`eta_basis = "default_estimate"`).
-- `accepting_orders` requires both `is_open == True` and `total_dishes > 0`.
+### 2. Authentication & Strict User Isolation
+- Passwords hashed with **bcrypt**; never stored or returned in API responses.
+- `POST /api/auth/register` and `POST /api/auth/login` mint **HS256 JWTs** (`create_access_token`) containing `sub`, `iat`, `exp`, `jti`, and `scopes: ["mcp:tools"]`.
+- REST routes depend on `get_current_user` (`app/api/dependencies.py`).
+- MCP requests validate Bearer JWTs via `TwiggyTokenVerifier` (`app/mcp/auth.py`), enforcing `required_scopes=["mcp:tools"]` and reading per-request `user_id` from `get_access_token()`.
+- Every MCP tool sets `extra="forbid"` on its argument model; agent orchestration also explicitly rejects any tool call containing `user_id`. No user-owned resource (`user_profiles`, `carts`, `order_confirmations`, `orders`, `agent_sessions`) trusts client-supplied user IDs.
 
-### 3. Automated Test Coverage (`backend/tests/`)
-- `backend/tests/conftest.py`: Isolated in-memory PyMongo collection/database test double overriding `get_db` (never touches production MongoDB Atlas).
-- `backend/tests/test_auth_and_profile.py`: Registration, login, bcrypt hashing, Bearer JWT validation/expiration, profile `GET`/`PUT`/`PATCH`, cross-user isolation.
-- `backend/tests/test_restaurants.py`: Search & regex-injection safety, city/cuisine/rating/price-band/veg-availability/open-closed filters, detail & availability endpoints, invalid/missing IDs, pagination/sorting, Haversine ETA calculation, invalid query parameters, and sanitized `503` database error handling.
-- `backend/tests/test_menu.py`: Restaurant menu retrieval, dish detail lookup, keyword & regex-injection safety, veg_type/jain_friendly/price/spice_level/exclude_allergens filters, sorting/pagination, invalid/missing IDs, invalid query parameters, and sanitized `503` database error handling.
-- `backend/tests/test_cart.py`: Empty & populated cart views, add/increment/update/remove/clear flows, single-restaurant conflict, closed restaurant & unavailable dish rejection, dish-restaurant mismatch, quantity boundary validation, decimal-safe pricing & live MongoDB price recalculation, configurable delivery-fee threshold, user ownership & isolation, unauthorized access (`401`), and sanitized `503` database error handling.
-- `backend/tests/test_order_preview.py`: Eligible order preview (without placing an order), empty cart & unauthenticated rejection, missing/closed restaurant & unavailable dish checks, live price & delivery-fee recalculation, dietary (veg/Jain) & conservative allergen (including missing allergen data) guardrails, budget validation, ₹2,000 confirmation threshold (below/equal/above), confirmation ownership, expiry, cart/price invalidation, single-use, multi-threaded atomic consumption, tamper protection, and sanitized `503` database error handling.
-- `backend/tests/test_orders.py`: Order placement with valid & high-value confirmation, duplicate/concurrent/expired/foreign/tampered confirmation prevention, cart version & snapshot drift rejection, conditional cart-clearing race protection, simulated lifecycle tracking (`PLACED` → `DELIVERED`), cancellation eligibility & duplicate rejection, user-isolated paginated order history, and sanitized `503` database error handling.
-- `backend/tests/test_end_to_end_and_security.py`: Full end-to-end journey across Modules 2.1–2.6, concurrent cart version conflict, missing/invalid/expired JWT enforcement on all protected routes, payload spoofing & NoSQL operator injection rejection, oversized input bounds, and credential non-leakage.
-- `backend/scripts/verify_atlas_integration.py` & `backend/scripts/evaluate_backend_intents.py`: Non-destructive MongoDB Atlas transaction/index/concurrency verification (using a temporary database) and deterministic backend guardrail evaluation against `intents.json`.
-- `backend/tests/test_mcp_server.py`: Streamable HTTP `/mcp` protocol tests via `mcp.client.streamable_http`, Bearer JWT auth rejection (`401`), all 8 tool schemas & `user_id` spoofing rejection, full ordering flow & REST consistency, dietary/allergen/budget/high-value guardrails, prompt-injection safety, concurrent session user isolation, and safe DB error handling.
-- `backend/tests/test_agent.py` & `backend/scripts/evaluate_agent.py`: Multi-turn Gemini agent API tests (mocked `google-genai` client + real `/mcp` Streamable HTTP transport), same-turn & vague-confirmation (`"looks good"`) `place_order` blocking, `> ₹2,000` explicit confirmation enforcement, `user_id` injection blocking, prompt-injection sanitization, cross-user session isolation, Gemini `429`/`503` error sanitization, and 40-intent offline conversational evaluation.
+### 3. Shared Services Layer (`backend/app/services/`)
+Both REST handlers (`backend/app/api/`) and MCP tools (`backend/app/mcp/server.py`) delegate exclusively to shared service modules (`auth_service.py`, `profile_service.py`, `restaurant_service.py`, `menu_service.py`, `cart_service.py`, `order_service.py`, `agent_session_service.py`):
+- **Restaurants (`restaurant_service.py`):** Regex-escaped keyword search, multi-filter discovery, veg/Jain counts from `dishes`, average dish `prep_minutes` (default `20`), and Haversine ETA (`travel_minutes = max(5, round((distance_km / 25.0) * 60 + 5))` when coordinates provided; `15` min `default_estimate` otherwise).
+- **Menus (`menu_service.py`):** Dish lookup, parent restaurant status, veg/Jain/price/spice/allergen-exclusion filtering.
+- **Carts (`cart_service.py`):** One cart per user, single open restaurant enforcement (`409` on cross-restaurant add), live dish prices via `Decimal` (`ROUND_HALF_UP`), configurable delivery fee (`DELIVERY_FEE_INR=30.0`, free above `FREE_DELIVERY_THRESHOLD_INR=500.0`), and optimistic locking via `version` increment.
+- **Orders (`order_service.py`):**
+  - Preview validates open restaurant, available dishes, diet (`veg`, `egg`, `nonveg`, `jain`), conservative allergen checks (missing `allergens` blocks restricted users), configured budget, SHA-256 `snapshot_hash`, and `10`-minute expiring single-use `confirmation_id`.
+  - Placement requires valid unexpired confirmation (`explicit_confirmed=True` if `grand_total > 2000.00`), atomically transitions `status` from `pending` to `used` via `find_one_and_update`, inserts an immutable `orders` snapshot + initial `order_status_history` event, and clears the cart only if `id`, `user_id`, and `version` match.
+  - Lifecycle: `PLACED → ACCEPTED → PREPARING → OUT_FOR_DELIVERY → DELIVERED` (`CANCELLED` allowed only from `PLACED` or `ACCEPTED`).
 
-> **Upcoming Frontend Note:** Modules 2.1–2.9 (REST APIs, MCP Server `/mcp`, and Gemini AI Agent) are implemented in `backend/`. Only the React frontend (`frontend/`) remains for Phase 4.
+### 4. MCP Streamable HTTP Integration (`backend/app/mcp/`)
+- Built with `FastMCP` (`streamable_http_path="/mcp"`), wrapped in `_DynamicMCPASGIApp` so Starlette/FastAPI lifespan restarts cleanly across requests and tests.
+- Registers the exact 8 tools (`search_restaurants`, `get_menu`, `add_to_cart`, `view_cart`, `preview_order`, `place_order`, `track_order`, `cancel_order`).
+- Does not import PyMongo queries directly; every database read/write happens inside shared backend services.
 
-### 4. Planned Components (Upcoming Phases)
-- **React Frontend (`frontend/`)**: Deployed separately on **Vercel**.
+### 5. Gemini AI Agent (`backend/app/agent/`)
+- **`mcp_client.py` (`MCPToolClient`):** Opens an authenticated Streamable HTTP `ClientSession` against `/mcp` (`httpx.ASGITransport`), forwarding the caller's Bearer JWT in-memory for the turn without saving or passing the JWT to Gemini.
+- **`orchestrator.py` (`run_agent_chat`):** Uses `google-genai` (`client.aio.models.generate_content`) with `gemini-3.5-flash-lite`, system instructions seeded with user profile constraints, up to `20` messages of session history (`agent_sessions`, max `40` messages persisted per session), and a tool-call loop bounded by `AGENT_MAX_TOOL_ITERATIONS` (`8`). Defers `AgentServiceError` past `MCPToolClient.__aexit__` so `anyio` task group exit does not mask HTTP `429` / `503` errors inside `ExceptionGroup`.
+- **`guardrails.py`:** Enforces prior-turn `preview_order`, explicit confirmation wording (`is_explicit_order_confirmation`), high-value `explicit_confirmed` check (`> ₹2,000`), `user_id` argument rejection, and catalog prompt-injection sanitization/wrapping.
+
+---
+
+## Data Models, Collections & Database Indexes
+
+MongoDB Atlas database `twiggy_genie` contains **9 collections** (8 seeded/prepared in Phase 1 + `agent_sessions` added in Module 2.9):
+
+| Collection | Key Fields & Relationships | Indexes Enforced |
+| :--- | :--- | :--- |
+| `users` | `id`, `name`, `email`, `password_hash`, `created_at` | `uq_user_id` (`id` unique), `uq_user_email` (`email` unique) |
+| `user_profiles` | `user_id` -> `users.id`, `diet`, `allergens`, `budget`, `city`, `delivery_address`, `lat`, `lng` | `uq_profile_user_id` (`user_id` unique) |
+| `restaurants` | `id` (`R001`–`R120`), `name`, `city`, `cuisine`, `description`, `lat`, `lng`, `rating`, `open_hours`, `is_open`, `price_band` | `uq_restaurant_id` (`id` unique) |
+| `dishes` | `id` (`D0001`–`D3000`), `restaurant_id` -> `restaurants.id`, `name`, `veg_type`, `jain_friendly`, `spice_level`, `allergens`, `price`, `prep_minutes`, `rating` | `uq_dish_id` (`id` unique), `idx_dish_restaurant_id` (`restaurant_id`) |
+| `carts` | `id`, `user_id`, `restaurant_id`, `items`, `subtotal`, `delivery_fee`, `grand_total`, `version` | `uq_cart_user_id` (`user_id` unique), `uq_cart_id` (`id` unique) |
+| `order_confirmations` | `confirmation_id`, `user_id`, `cart_id`, `cart_version`, `snapshot_hash`, `grand_total`, `requires_explicit_confirmation`, `status`, `expires_at` | `uq_confirmation_id` (`confirmation_id` unique), `idx_confirmation_user_id` (`user_id`) |
+| `orders` | `id`, `confirmation_id` -> `order_confirmations`, `user_id`, `restaurant_id`, `items`, `totals`, `status`, `simulated_tracking`, `refund_supported` | `uq_order_id` (`id` unique), `uq_order_confirmation_id` (`confirmation_id` unique), `idx_order_user_id` (`user_id`) |
+| `order_status_history` | `order_id` -> `orders.id`, `from_status`, `to_status`, `note`, `changed_by`, `changed_at` | `idx_history_order_id` (`order_id`) |
+| `agent_sessions` | `session_id`, `user_id`, `messages` (no JWTs/secrets), `pending_confirmation`, `created_at`, `updated_at` | `uq_agent_session_id` (`session_id` unique), `idx_agent_session_user_id` (`user_id`) |
+
+---
+
+## Transactions, Concurrency & Error Handling
+
+- **Atomic Confirmation Consumption:** `order_confirmations` uses conditional `find_one_and_update` matching `confirmation_id`, `user_id`, `status="pending"`, `expires_at > now`, and cart/snapshot fingerprint so concurrent placement attempts yield at most one winner.
+- **Transactions + Fallback Strategy:** When connected to MongoDB Atlas (replica set supporting multi-document ACID transactions), `place_order`, `transition_order_status`, and `cancel_order` execute inside `client.start_session()` transactions. When running against standalone MongoDB or `InMemoryDatabase`, operations fall back to atomic conditional `find_one_and_update` updates plus explicit compensating rollbacks on failure (verified by dedicated rollback and race-condition tests in `test_orders.py` and real Atlas tests in `verify_atlas_integration.py`).
+- **Error Sanitization:** MongoDB URIs/credentials are redacted via regex in `database.py` (`_sanitize_error`); agent provider exceptions never echo `GEMINI_API_KEY` or raw user JWTs in HTTP responses or `agent_sessions`.
+
+---
+
+## Configuration & Security Considerations
+
+- All settings load via Pydantic `BaseSettings` (`backend/app/config.py`) from environment variables / `backend/.env` (see [`backend/.env.example`](backend/.env.example)).
+- **Security Controls:**
+  - Regex metacharacters in search queries (`q`, `city`, `cuisine`) are escaped (`re.escape`).
+  - Restaurant/dish descriptions (`R007`, etc.) contain embedded prompt-injection strings in the dataset; both APIs and the Gemini agent treat them strictly as untrusted data (`sanitize_untrusted_text()` redacts known override directives and `wrap_tool_output_for_model()` wraps responses).
+  - Synchronous PyMongo + `InMemoryDatabase` overrides (`app.dependency_overrides[get_db]`) ensure automated tests never mutate production MongoDB Atlas data.
+
+---
+
+## Architectural Trade-Offs & Planned Deployment
+
+- **Unified FastAPI + MCP Process vs. Separate Microservices:** Running `/mcp` inside the same FastAPI process avoids network hops, duplicated validation logic, and multi-service hosting complexity on Render, at the cost of coupling backend and MCP scaling into one process.
+- **In-Process `ASGITransport` MCP Client for Gemini Agent:** `MCPToolClient` exercises the genuine FastMCP Streamable HTTP protocol + JWT `TwiggyTokenVerifier` stack without requiring loopback HTTP sockets inside serverless/container environments, while still isolating business rules in shared services.
+- **Planned Deployment Topology (Not Yet Deployed):**
+  - **Backend (`backend/`):** Single **Render Web Service** running `uvicorn app.main:app --app-dir backend --host 0.0.0.0 --port $PORT`.
+  - **Database:** **MongoDB Atlas** (`twiggy_genie` cluster).
+  - **Frontend (`frontend/`):** Future **React** single-page application deployed separately on **Vercel**.

@@ -40,7 +40,7 @@ Install the Phase 1 Python dependencies from `backend\requirements.txt`:
 pip install -r backend\requirements.txt
 ```
 
-Installed packages include `fastapi`, `uvicorn`, `pymongo[srv]` (with `dnspython` for `mongodb+srv://`), `python-dotenv`, `pydantic`, and `pydantic-settings`.
+Installed packages include `fastapi`, `uvicorn`, `pymongo[srv]` (with `dnspython` for `mongodb+srv://`), `python-dotenv`, `pydantic`, `pydantic-settings`, and (added in later Phase 2 modules) `PyJWT`, `bcrypt`, `mcp`, `httpx`, `google-genai`, and `pytest`.
 
 ---
 
@@ -59,12 +59,15 @@ MONGODB_URI=mongodb+srv://<USERNAME>:<PASSWORD>@cluster0.hzixxnh.mongodb.net/
 MONGODB_DATABASE=twiggy_genie
 
 GEMINI_API_KEY=<your_gemini_api_key>
-GEMINI_MODEL=gemini-2.5-flash
+GEMINI_MODEL=gemini-3.5-flash-lite
+AGENT_MAX_TOOL_ITERATIONS=8
 
 JWT_SECRET=<replace_with_a_secure_random_secret>
 
 APP_ENV=development
 ```
+
+> **Note:** Phase 1 originally listed `gemini-2.5-flash` as the model placeholder; Module 2.9 updated the active default to `gemini-3.5-flash-lite` because Google deprecated `gemini-2.5-flash` (`404 NOT_FOUND`) for new API keys. See [backend/.env.example](../backend/.env.example) for all optional pricing, JWT, and MCP configuration variables.
 
 > **Security Notes**
 > - Never commit `backend\.env` or `.venv/` to Git (both are excluded in `.gitignore`).
@@ -148,7 +151,7 @@ Available Phase 1 endpoints:
 - `GET /health` — Application liveness status
 - `GET /health/database` — MongoDB Atlas ping status
 
-> **Architecture Note:** In subsequent phases, REST APIs (`backend\app\api\`), shared business logic (`backend\app\services\`), and the MCP Streamable HTTP server (`backend\app\mcp\` mounted at `/mcp`) all run inside this single FastAPI application (`backend\app\main.py`) for single-service Render deployment (`uvicorn app.main:app --app-dir backend --host 0.0.0.0 --port $PORT`), while `frontend\` is deployed separately on Vercel.
+> **Architecture Note:** In Phase 2 (Modules 2.1–2.9), REST APIs (`backend\app\api\`), shared business logic (`backend\app\services\`), the MCP Streamable HTTP server (`backend\app\mcp\` mounted at `/mcp`), and the Gemini AI agent (`backend\app\agent\`) all run inside this single FastAPI application (`backend\app\main.py`), which also initializes `agent_sessions` alongside the 8 core collections. Target production deployment is a single Render Web Service (`uvicorn app.main:app --app-dir backend --host 0.0.0.0 --port $PORT`), while `frontend\` will be built and deployed separately on Vercel.
 
 ---
 
