@@ -15,6 +15,7 @@ from app.api.profile import router as profile_router
 from app.api.restaurants import router as restaurants_router
 from app.config import get_settings
 from app.database import close_mongo_client, get_database, ping_database
+from app.mcp import bind_fastapi_app, get_mcp_asgi_app, mcp_server
 from app.services.auth_service import ensure_auth_indexes
 from app.services.cart_service import ensure_cart_indexes
 from app.services.exceptions import ServiceError
@@ -23,10 +24,13 @@ from app.services.order_service import (
     ensure_order_indexes,
 )
 
+settings = get_settings()
+_mcp_asgi_app = get_mcp_asgi_app()
+
 
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
-    """Initialize database indexes when configured and clean up client on shutdown."""
+    """Initialize database indexes, run MCP session manager, and clean up on shutdown."""
     if settings.is_mongodb_configured():
         try:
             db = get_database()
@@ -36,11 +40,11 @@ async def lifespan(_app: FastAPI):
             ensure_order_indexes(db)
         except (PyMongoError, ValueError):
             pass
-    yield
+    session_manager = _mcp_asgi_app.refresh()
+    async with session_manager.run():
+        yield
     close_mongo_client()
 
-
-settings = get_settings()
 
 app = FastAPI(
     title=settings.app_name,
@@ -48,6 +52,7 @@ app = FastAPI(
     version="0.2.0",
     lifespan=lifespan,
 )
+bind_fastapi_app(app)
 
 
 @app.exception_handler(ServiceError)
@@ -98,3 +103,7 @@ def database_health_check():
         **details,
     }
     return JSONResponse(status_code=status_code, content=payload)
+
+
+# Mount MCP Streamable HTTP Starlette app (/mcp) after all REST routes
+app.mount("/", _mcp_asgi_app)

@@ -2,7 +2,7 @@
 
 from functools import lru_cache
 from pathlib import Path
-from typing import Optional
+from typing import List, Optional
 
 from pydantic import Field, SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -60,6 +60,9 @@ class Settings(BaseSettings):
     )
     high_value_confirmation_threshold_inr: float = Field(
         default=2000.0, ge=0.0, alias="HIGH_VALUE_CONFIRMATION_THRESHOLD_INR"
+    )
+    mcp_allowed_hosts: List[str] = Field(
+        default_factory=list, alias="MCP_ALLOWED_HOSTS"
     )
 
     def is_mongodb_configured(self) -> bool:

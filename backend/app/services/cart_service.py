@@ -220,6 +220,7 @@ def _recalculate_and_serialize_cart(
         "delivery_fee": _to_money_float(delivery_fee),
         "grand_total": _to_money_float(grand_total),
         "currency": settings.currency,
+        "version": int(cart_doc.get("version", 1)),
         "updated_at": cart_doc["updated_at"],
     }
 

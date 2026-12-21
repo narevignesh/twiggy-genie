@@ -14,7 +14,8 @@
 - **Phase 2 — Module 2.5 (Complete)**: Order preview and confirmation workflow (`POST /api/orders/preview`) with dietary/allergen/budget guardrails and single-use expiring `confirmation_id` tokens (explicit confirmation required strictly above ₹2,000).
 - **Phase 2 — Module 2.6 (Complete)**: Order placement, simulated tracking, cancellation, and history APIs (`POST /api/orders`, `GET /api/orders`, `GET /api/orders/{order_id}`, `GET /api/orders/{order_id}/tracking`, `PATCH /api/orders/{order_id}/status`, `POST /api/orders/{order_id}/cancel`).
 - **Phase 2 — Module 2.7 (Complete)**: Comprehensive backend testing & validation (E2E REST, security, isolated MongoDB Atlas integration & concurrency, and dataset intent guardrail evaluation).
-- **Upcoming**: Phase 3 (`/mcp` Streamable HTTP server tools & Gemini AI agent) and React frontend.
+- **Phase 2 — Module 2.8 (Complete)**: Unified FastMCP server mounted at `/mcp` over Streamable HTTP with Bearer JWT authentication, concurrency-safe user context propagation, and all 8 required MCP tools (`search_restaurants`, `get_menu`, `add_to_cart`, `view_cart`, `preview_order`, `place_order`, `track_order`, `cancel_order`).
+- **Upcoming**: Gemini AI agent (`agent/`) and React frontend (`frontend/`).
 
 ---
 
@@ -145,6 +146,45 @@ All order endpoints require `Authorization: Bearer <token>` and enforce user own
 - **Cancellation Rules**: Orders can be cancelled only while `PLACED` or `ACCEPTED`. Cancellation once `PREPARING`, `OUT_FOR_DELIVERY`, `DELIVERED`, or already `CANCELLED` is rejected (`409 Conflict`).
 - **Tracking Limitation**: Tracking uses persisted `orders` and `order_status_history` transitions (`simulated_tracking: true`); live GPS/courier telemetry is not implemented.
 - **Refund Limitation**: Payment gateway integration and refund processing are **not supported** (`refund_supported: false`).
+
+---
+
+## Module 2.8: MCP Server Integration (`/mcp`)
+
+The MCP server runs inside the same FastAPI process using **FastMCP** and **Streamable HTTP** transport at `/mcp`.
+
+### Authentication & Client Configuration
+
+- Every request to `/mcp` requires `Authorization: Bearer <jwt_token>` issued by `POST /api/auth/login` or `POST /api/auth/register`.
+- Missing, invalid, or expired tokens return `401 Unauthorized` (`WWW-Authenticate: Bearer`).
+- `user_id` is derived strictly from the validated JWT `sub` claim in per-request `ContextVar` state (`get_access_token()`), never accepted from tool arguments (`additionalProperties: false` on all tool schemas).
+
+Example MCP client connection settings:
+
+```json
+{
+  "url": "http://127.0.0.1:8000/mcp",
+  "transport": "streamable-http",
+  "headers": {
+    "Authorization": "Bearer <YOUR_JWT_ACCESS_TOKEN>"
+  }
+}
+```
+
+### Implemented MCP Tools (8)
+
+| Tool | Shared Service | Purpose |
+| :--- | :--- | :--- |
+| `search_restaurants` | `restaurant_service.list_restaurants` | Search/filter restaurants by city, cuisine, rating, price band, veg availability, open status, sorting, and pagination |
+| `get_menu` | `menu_service.get_restaurant_menu` | Retrieve/filter restaurant menu by veg type, Jain-friendly, price range, spice level, and excluded allergens |
+| `add_to_cart` | `cart_service.add_item_to_cart` | Add dish with server-side pricing, single-restaurant rule, and optimistic cart versioning |
+| `view_cart` | `cart_service.get_cart` | Return cart items, restaurant info, subtotal, delivery fee, grand total, and cart `version` |
+| `preview_order` | `order_service.generate_order_preview` | Enforce diet/allergen/budget guardrails and issue expiring single-use `confirmation_id` (`> ₹2,000` explicit confirmation gate) |
+| `place_order` | `order_service.place_order` | Atomically consume `confirmation_id`, persist immutable order, and conditionally clear cart |
+| `track_order` | `order_service.get_order_tracking` | Return user-owned order and persisted simulated `status_history` |
+| `cancel_order` | `order_service.cancel_order` | Cancel eligible (`PLACED` / `ACCEPTED`) user-owned orders (refunds not supported) |
+
+- **Error Handling & Security**: Service errors (`NotFoundError`, `ConflictError`, `ValidationServiceError`, `ForbiddenError`, `ServiceError`) map to safe MCP `ToolError` messages without exposing raw MongoDB exceptions, credentials, or stack traces. Restaurant and dish descriptions are returned strictly as untrusted data.
 
 ---
 

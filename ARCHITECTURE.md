@@ -1,6 +1,6 @@
 # Twiggy Genie — System Architecture
 
-> **Status Notice:** Phase 1 (scaffolding, MongoDB Atlas, dataset import, health checks) and Phase 2 Modules 2.1–2.7 (authentication & user profiles, restaurant APIs, menu & dish APIs, cart management, order preview & confirmation, order placement/tracking/cancellation/history, and backend testing/validation) are implemented. Phase 3 (`/mcp` Streamable HTTP tools, Gemini AI agent) and React frontend are upcoming. **No services are deployed yet.**
+> **Status Notice:** Phase 1 (scaffolding, MongoDB Atlas, dataset import, health checks) and Phase 2 Modules 2.1–2.8 (authentication & user profiles, restaurant APIs, menu & dish APIs, cart management, order preview & confirmation, order placement/tracking/cancellation/history, backend testing/validation, and unified `/mcp` Streamable HTTP server) are implemented. Gemini AI agent (`agent/`) and React frontend (`frontend/`) are upcoming. **No services are deployed yet.**
 
 ---
 
@@ -14,8 +14,8 @@
 +-------------------+          SSE / JSON            |  - REST APIs: backend/app/api/                    |
                                                      |      auth.py, profile.py, restaurants.py,         |
                                                      |      menu.py, cart.py, orders.py                  |
-                                                     |  - MCP Server (Streamable HTTP at /mcp, Phase 3): |
-                                                     |      backend/app/mcp/                             |
+                                                     |  - MCP Server (Streamable HTTP at /mcp):          |
+                                                     |      backend/app/mcp/ (auth.py, server.py)       |
                                                      |  - Health Checks: /, /health, /health/database    |
                                                      +-------------------------+-------------------------+
                                                                                |
@@ -69,10 +69,10 @@
     - `cart.py`: `/api/cart`, `/api/cart/items`, `/api/cart/items/{dish_id}`
     - `orders.py`: `/api/orders/preview`, `/api/orders`, `/api/orders/{order_id}`, `/api/orders/{order_id}/tracking`, `/api/orders/{order_id}/status`, `/api/orders/{order_id}/cancel`
   - Maps shared domain `ServiceError` subclasses (`401`, `403`, `404`, `409`, `422`, `503`) to JSON responses.
-  - Will mount the MCP Streamable HTTP endpoint at `/mcp` (`backend/app/mcp/`) in Phase 3.
+  - Mounts the MCP Streamable HTTP endpoint at `/mcp` (`backend/app/mcp/server.py`, `auth.py`) inside the same FastAPI process and `lifespan` (`_DynamicMCPASGIApp`).
 - **Strict layering rule**:
-  - Both REST API routes (`backend/app/api/`) and future MCP tools (`backend/app/mcp/`) **call the same shared service functions** in `backend/app/services/` (`auth_service.py`, `profile_service.py`, `restaurant_service.py`).
-  - MCP tools **must not directly access MongoDB**; all database queries, mutations, and critical business rules live in `backend/app/services/`.
+  - Both REST API routes (`backend/app/api/`) and MCP tools (`backend/app/mcp/server.py`) **call the same shared service functions** in `backend/app/services/` (`auth_service.py`, `profile_service.py`, `restaurant_service.py`, `menu_service.py`, `cart_service.py`, `order_service.py`).
+  - MCP tools **never directly access MongoDB**; `TwiggyTokenVerifier` validates Bearer JWTs using `decode_access_token()` and `get_user_by_id()`, and all tool inputs enforce `extra="forbid"` so `user_id` cannot be spoofed.
 - **Validation & Security**:
   - Request/response validation via Pydantic schemas (`backend/app/schemas/`).
   - Query inputs are strictly validated and regex-escaped (`re.escape`) to prevent MongoDB operator injection; internal `_id` fields are projected out; database errors never leak connection URIs or credentials; restaurant `description` fields are treated strictly as untrusted data.
@@ -93,8 +93,9 @@
 - `backend/tests/test_orders.py`: Order placement with valid & high-value confirmation, duplicate/concurrent/expired/foreign/tampered confirmation prevention, cart version & snapshot drift rejection, conditional cart-clearing race protection, simulated lifecycle tracking (`PLACED` → `DELIVERED`), cancellation eligibility & duplicate rejection, user-isolated paginated order history, and sanitized `503` database error handling.
 - `backend/tests/test_end_to_end_and_security.py`: Full end-to-end journey across Modules 2.1–2.6, concurrent cart version conflict, missing/invalid/expired JWT enforcement on all protected routes, payload spoofing & NoSQL operator injection rejection, oversized input bounds, and credential non-leakage.
 - `backend/scripts/verify_atlas_integration.py` & `backend/scripts/evaluate_backend_intents.py`: Non-destructive MongoDB Atlas transaction/index/concurrency verification (using a temporary database) and deterministic backend guardrail evaluation against `intents.json`.
+- `backend/tests/test_mcp_server.py`: Streamable HTTP `/mcp` protocol tests via `mcp.client.streamable_http`, Bearer JWT auth rejection (`401`), all 8 tool schemas & `user_id` spoofing rejection, full ordering flow & REST consistency, dietary/allergen/budget/high-value guardrails, prompt-injection safety, concurrent session user isolation, and safe DB error handling.
 
-> **Phase 3 / M6 Gap Note:** `backend/app/mcp/` is currently a placeholder package (`__init__.py` only); the 8 MCP tools (`search_restaurants`, `get_menu`, `add_to_cart`, `view_cart`, `preview_order`, `place_order`, `track_order`, `cancel_order`) and the 6 conversational `asks_clarifying_question` agent intents (`M6`) will be implemented in Phase 3+.
+> **Upcoming Agent / Frontend Note:** The Gemini AI agent (`agent/`), conversational `M6` clarification evaluation (6 intents), and React frontend (`frontend/`) are not yet implemented.
 
 ### 4. Planned Components (Upcoming Phases)
 - **React Frontend (`frontend/`)**: Deployed separately on **Vercel**.

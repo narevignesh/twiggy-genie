@@ -60,4 +60,5 @@ class CartResponse(BaseModel):
     delivery_fee: float
     grand_total: float
     currency: str
+    version: int = 1
     updated_at: datetime

@@ -93,7 +93,7 @@ def register_user(
 
     access_token, expires_in = create_access_token(
         subject=user_id,
-        extra_claims={"email": email},
+        extra_claims={"email": email, "scopes": ["mcp:tools"]},
     )
     return {
         "access_token": access_token,
@@ -118,7 +118,7 @@ def authenticate_user(
 
     access_token, expires_in = create_access_token(
         subject=user_doc["id"],
-        extra_claims={"email": email},
+        extra_claims={"email": email, "scopes": ["mcp:tools"]},
     )
     return {
         "access_token": access_token,
