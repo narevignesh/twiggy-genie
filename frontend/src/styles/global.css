@@ -1,0 +1,174 @@
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  margin: 0;
+  padding: 0;
+  max-width: 100%;
+  overflow-x: hidden;
+  background-color: var(--tg-bg-canvas);
+  color: var(--tg-text-primary);
+  font-family: var(--tg-font-body);
+  -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
+}
+
+body {
+  min-height: 100vh;
+  background-image:
+    radial-gradient(ellipse 68% 45% at 14% 0%, rgba(124, 58, 237, 0.24), transparent 70%),
+    radial-gradient(ellipse 52% 40% at 88% 8%, rgba(236, 72, 153, 0.16), transparent 68%),
+    radial-gradient(ellipse 50% 42% at 50% 100%, rgba(249, 115, 22, 0.09), transparent 70%);
+  background-attachment: fixed;
+}
+
+h1,
+h2,
+h3,
+h4,
+h5,
+.tg-display-font {
+  font-family: var(--tg-font-display);
+  letter-spacing: -0.02em;
+}
+
+a {
+  color: inherit;
+  text-decoration: none;
+}
+
+button {
+  font-family: inherit;
+}
+
+img {
+  max-width: 100%;
+  display: block;
+}
+
+/* Subtle Custom Scrollbar */
+::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+
+::-webkit-scrollbar-track {
+  background: var(--tg-bg-canvas);
+}
+
+::-webkit-scrollbar-thumb {
+  background: rgba(139, 92, 246, 0.35);
+  border-radius: 9999px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: rgba(167, 139, 250, 0.55);
+}
+
+/* Ambient Twilight Backdrop Orbs */
+.tg-backdrop-orbs {
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  z-index: 0;
+  overflow: hidden;
+}
+
+.tg-orb {
+  position: absolute;
+  border-radius: 50%;
+  filter: blur(80px);
+  opacity: 0.42;
+}
+
+.tg-orb--purple {
+  width: 380px;
+  height: 380px;
+  background: rgba(124, 58, 237, 0.42);
+  top: -120px;
+  left: -80px;
+}
+
+.tg-orb--orange {
+  width: 320px;
+  height: 320px;
+  background: rgba(249, 115, 22, 0.24);
+  bottom: 6%;
+  right: -90px;
+}
+
+.tg-orb--pink {
+  width: 280px;
+  height: 280px;
+  background: rgba(236, 72, 153, 0.22);
+  top: 42%;
+  left: 55%;
+}
+
+.tg-app-shell {
+  position: relative;
+  z-index: 1;
+  min-height: 100vh;
+  display: flex;
+  flex-direction: column;
+}
+
+.tg-page-main {
+  flex: 1;
+  width: 100%;
+  padding-top: 1.25rem;
+  padding-bottom: 5.5rem;
+}
+
+@media (min-width: 992px) {
+  .tg-page-main {
+    padding-bottom: 2.5rem;
+  }
+}
+
+.tg-container {
+  width: 100%;
+  max-width: 1320px;
+  margin-inline: auto;
+  padding-inline: 1rem;
+}
+
+@media (min-width: 768px) {
+  .tg-container {
+    padding-inline: 1.5rem;
+  }
+}
+
+.tg-text-gradient {
+  background: linear-gradient(120deg, #ffffff 0%, #ddd6fe 45%, #f9a8d4 78%, #fbbf24 100%);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+}
+
+.tg-text-lavender {
+  color: var(--tg-text-lavender);
+}
+
+.tg-text-muted {
+  color: var(--tg-text-muted);
+}
+
+.tg-mono {
+  font-family: var(--tg-font-mono);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}

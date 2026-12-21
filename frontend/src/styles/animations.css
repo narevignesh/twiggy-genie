@@ -1,0 +1,87 @@
+@keyframes tgFloatGentle {
+  0%,
+  100% {
+    transform: translateY(0px) rotate(0deg);
+  }
+  50% {
+    transform: translateY(-10px) rotate(1.2deg);
+  }
+}
+
+@keyframes tgPulseGlow {
+  0%,
+  100% {
+    box-shadow: 0 0 18px rgba(124, 58, 237, 0.35), 0 0 36px rgba(236, 72, 153, 0.16);
+  }
+  50% {
+    box-shadow: 0 0 28px rgba(147, 51, 234, 0.58), 0 0 54px rgba(249, 115, 22, 0.28);
+  }
+}
+
+@keyframes tgShimmer {
+  0% {
+    background-position: -220% 0;
+  }
+  100% {
+    background-position: 220% 0;
+  }
+}
+
+@keyframes tgTypingBounce {
+  0%,
+  80%,
+  100% {
+    transform: translateY(0);
+    opacity: 0.45;
+  }
+  40% {
+    transform: translateY(-6px);
+    opacity: 1;
+  }
+}
+
+.tg-anim-float {
+  animation: tgFloatGentle 4.6s ease-in-out infinite;
+}
+
+.tg-anim-glow {
+  animation: tgPulseGlow 3.2s ease-in-out infinite;
+}
+
+.tg-skeleton {
+  background: linear-gradient(
+    90deg,
+    rgba(255, 255, 255, 0.04) 25%,
+    rgba(167, 139, 250, 0.14) 50%,
+    rgba(255, 255, 255, 0.04) 75%
+  );
+  background-size: 220% 100%;
+  animation: tgShimmer 1.6s infinite linear;
+  border-radius: var(--tg-radius-sm);
+}
+
+.tg-typing-dots {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 4px;
+}
+
+.tg-typing-dots span {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--tg-orange-400);
+  display: inline-block;
+  animation: tgTypingBounce 1.2s infinite ease-in-out;
+}
+
+.tg-typing-dots span:nth-child(2) {
+  animation-delay: 0.18s;
+  background: var(--tg-pink-500);
+}
+
+.tg-typing-dots span:nth-child(3) {
+  animation-delay: 0.36s;
+  background: var(--tg-purple-500);
+}

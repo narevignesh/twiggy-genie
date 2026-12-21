@@ -1,0 +1,57 @@
+:root {
+  /* Core Backgrounds */
+  --tg-bg-canvas: #0b0719;
+  --tg-bg-deep: #12092a;
+  --tg-bg-elevated: #1b1140;
+  --tg-bg-glass: rgba(24, 15, 56, 0.74);
+  --tg-bg-glass-strong: rgba(31, 20, 70, 0.88);
+  --tg-bg-glass-soft: rgba(255, 255, 255, 0.045);
+
+  /* Brand & Accent Gradients */
+  --tg-purple-500: #8b5cf6;
+  --tg-purple-600: #7c3aed;
+  --tg-purple-700: #6d28d9;
+  --tg-pink-500: #ec4899;
+  --tg-orange-400: #fbbf24;
+  --tg-orange-500: #f97316;
+  --tg-orange-600: #ea580c;
+
+  --tg-grad-primary: linear-gradient(135deg, #7c3aed 0%, #9333ea 52%, #ec4899 100%);
+  --tg-grad-cta-warm: linear-gradient(135deg, #fbbf24 0%, #f97316 55%, #ea580c 100%);
+  --tg-grad-surface: linear-gradient(160deg, rgba(124, 58, 237, 0.16) 0%, rgba(19, 11, 46, 0.92) 55%, rgba(236, 72, 153, 0.1) 100%);
+  --tg-grad-border: linear-gradient(135deg, rgba(168, 85, 247, 0.55), rgba(236, 72, 153, 0.35), rgba(249, 115, 22, 0.4));
+
+  /* Text Hierarchy */
+  --tg-text-primary: #f8f7ff;
+  --tg-text-lavender: #c4b5fd;
+  --tg-text-secondary: #b8b2d8;
+  --tg-text-muted: #8b85ad;
+
+  /* Semantic Indicators */
+  --tg-veg: #10b981;
+  --tg-nonveg: #ef4444;
+  --tg-jain: #fbbf24;
+  --tg-info: #38bdf8;
+  --tg-danger: #f43f5e;
+  --tg-success: #22c55e;
+
+  /* Borders & Glow Shadows */
+  --tg-border-subtle: rgba(167, 139, 250, 0.18);
+  --tg-border-glow: rgba(168, 85, 247, 0.42);
+  --tg-shadow-card: 0 18px 42px rgba(4, 2, 14, 0.55), 0 0 0 1px rgba(167, 139, 250, 0.14);
+  --tg-shadow-glow-purple: 0 10px 30px rgba(124, 58, 237, 0.38);
+  --tg-shadow-glow-orange: 0 10px 28px rgba(249, 115, 22, 0.34);
+
+  /* Typography & Radii */
+  --tg-font-display: "Outfit", "Plus Jakarta Sans", system-ui, sans-serif;
+  --tg-font-body: "Plus Jakarta Sans", system-ui, -apple-system, sans-serif;
+  --tg-font-mono: "JetBrains Mono", monospace;
+
+  --tg-radius-sm: 12px;
+  --tg-radius-md: 16px;
+  --tg-radius-lg: 22px;
+  --tg-radius-xl: 28px;
+  --tg-radius-pill: 9999px;
+
+  --tg-transition: 220ms cubic-bezier(0.22, 1, 0.36, 1);
+}
