@@ -1,0 +1,70 @@
+"""Application configuration loaded from environment variables."""
+
+from functools import lru_cache
+from pathlib import Path
+from typing import Optional
+
+from pydantic import Field, SecretStr
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+BACKEND_DIR = Path(__file__).resolve().parent.parent
+PROJECT_ROOT = BACKEND_DIR.parent
+
+_ENV_CANDIDATES = (
+    BACKEND_DIR / ".env",
+    PROJECT_ROOT / ".env",
+)
+
+
+def _resolve_env_file() -> Optional[str]:
+    """Return the first existing .env file path without exposing its contents."""
+    for candidate in _ENV_CANDIDATES:
+        if candidate.is_file():
+            return str(candidate)
+    return None
+
+
+class Settings(BaseSettings):
+    """Runtime settings for Twiggy Genie Phase 1."""
+
+    model_config = SettingsConfigDict(
+        env_file=_resolve_env_file(),
+        env_file_encoding="utf-8",
+        extra="ignore",
+        case_sensitive=False,
+    )
+
+    app_name: str = "Twiggy Genie"
+    app_env: str = Field(default="development", alias="APP_ENV")
+
+    mongodb_uri: Optional[SecretStr] = Field(default=None, alias="MONGODB_URI")
+    mongodb_database: str = Field(default="twiggy_genie", alias="MONGODB_DATABASE")
+
+    gemini_api_key: Optional[SecretStr] = Field(default=None, alias="GEMINI_API_KEY")
+    gemini_model: str = Field(default="gemini-2.5-flash", alias="GEMINI_MODEL")
+
+    jwt_secret: Optional[SecretStr] = Field(default=None, alias="JWT_SECRET")
+
+    def is_mongodb_configured(self) -> bool:
+        """Check whether a non-placeholder MongoDB URI is configured."""
+        if self.mongodb_uri is None:
+            return False
+        raw = self.mongodb_uri.get_secret_value().strip()
+        if not raw:
+            return False
+        return "USERNAME:PASSWORD@" not in raw and "cluster0.xxxxx.mongodb.net" not in raw
+
+    def is_gemini_configured(self) -> bool:
+        """Check whether a non-placeholder Gemini API key is configured."""
+        if self.gemini_api_key is None:
+            return False
+        raw = self.gemini_api_key.get_secret_value().strip()
+        if not raw:
+            return False
+        return raw != "your_new_gemini_api_key"
+
+
+@lru_cache(maxsize=1)
+def get_settings() -> Settings:
+    """Return cached application settings instance."""
+    return Settings()
