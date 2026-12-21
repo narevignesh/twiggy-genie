@@ -37,7 +37,7 @@
                         |       Gemini AI Agent        |                                                |        MongoDB Atlas         |
                         |         (agent/)             |                                                |   Database: twiggy_genie     |
                         |                              |                                                |                              |
-                        |  - Model: gemini-2.5-flash   |                                                |  Collections:                |
+                        |  - gemini-3.5-flash-lite     |                                                |  Collections:                |
                         |  - Dietary & allergen checks |                                                |   - users                    |
                         |  - Prompt-injection defense  |                                                |   - user_profiles            |
                         |  - Calls MCP tools at /mcp   |                                                |   - restaurants              |
@@ -68,8 +68,10 @@
     - `menu.py`: `/api/restaurants/{restaurant_id}/menu`, `/api/dishes/{dish_id}`
     - `cart.py`: `/api/cart`, `/api/cart/items`, `/api/cart/items/{dish_id}`
     - `orders.py`: `/api/orders/preview`, `/api/orders`, `/api/orders/{order_id}`, `/api/orders/{order_id}/tracking`, `/api/orders/{order_id}/status`, `/api/orders/{order_id}/cancel`
-  - Maps shared domain `ServiceError` subclasses (`401`, `403`, `404`, `409`, `422`, `503`) to JSON responses.
+    - `agent.py`: `/api/agent/chat`, `/api/agent/sessions`, `/api/agent/sessions/{session_id}`
+  - Maps shared domain `ServiceError` subclasses (`401`, `403`, `404`, `409`, `422`, `429`, `503`) to JSON responses.
   - Mounts the MCP Streamable HTTP endpoint at `/mcp` (`backend/app/mcp/server.py`, `auth.py`) inside the same FastAPI process and `lifespan` (`_DynamicMCPASGIApp`).
+  - Integrates the Gemini AI conversational agent (`backend/app/agent/`: `guardrails.py`, `mcp_client.py`, `orchestrator.py`) using `google-genai` native function calling over `/mcp` with user-scoped conversation persistence (`agent_session_service.py` on `agent_sessions`).
 - **Strict layering rule**:
   - Both REST API routes (`backend/app/api/`) and MCP tools (`backend/app/mcp/server.py`) **call the same shared service functions** in `backend/app/services/` (`auth_service.py`, `profile_service.py`, `restaurant_service.py`, `menu_service.py`, `cart_service.py`, `order_service.py`).
   - MCP tools **never directly access MongoDB**; `TwiggyTokenVerifier` validates Bearer JWTs using `decode_access_token()` and `get_user_by_id()`, and all tool inputs enforce `extra="forbid"` so `user_id` cannot be spoofed.
@@ -94,9 +96,9 @@
 - `backend/tests/test_end_to_end_and_security.py`: Full end-to-end journey across Modules 2.1–2.6, concurrent cart version conflict, missing/invalid/expired JWT enforcement on all protected routes, payload spoofing & NoSQL operator injection rejection, oversized input bounds, and credential non-leakage.
 - `backend/scripts/verify_atlas_integration.py` & `backend/scripts/evaluate_backend_intents.py`: Non-destructive MongoDB Atlas transaction/index/concurrency verification (using a temporary database) and deterministic backend guardrail evaluation against `intents.json`.
 - `backend/tests/test_mcp_server.py`: Streamable HTTP `/mcp` protocol tests via `mcp.client.streamable_http`, Bearer JWT auth rejection (`401`), all 8 tool schemas & `user_id` spoofing rejection, full ordering flow & REST consistency, dietary/allergen/budget/high-value guardrails, prompt-injection safety, concurrent session user isolation, and safe DB error handling.
+- `backend/tests/test_agent.py` & `backend/scripts/evaluate_agent.py`: Multi-turn Gemini agent API tests (mocked `google-genai` client + real `/mcp` Streamable HTTP transport), same-turn & vague-confirmation (`"looks good"`) `place_order` blocking, `> ₹2,000` explicit confirmation enforcement, `user_id` injection blocking, prompt-injection sanitization, cross-user session isolation, Gemini `429`/`503` error sanitization, and 40-intent offline conversational evaluation.
 
-> **Upcoming Agent / Frontend Note:** The Gemini AI agent (`agent/`), conversational `M6` clarification evaluation (6 intents), and React frontend (`frontend/`) are not yet implemented.
+> **Upcoming Frontend Note:** Modules 2.1–2.9 (REST APIs, MCP Server `/mcp`, and Gemini AI Agent) are implemented in `backend/`. Only the React frontend (`frontend/`) remains for Phase 4.
 
 ### 4. Planned Components (Upcoming Phases)
 - **React Frontend (`frontend/`)**: Deployed separately on **Vercel**.
-- **Gemini AI Agent (`agent/`)**: Powered by `gemini-2.5-flash`, connecting to `/mcp` with dietary/allergen enforcement, confirmation gates, and prompt-injection defense.

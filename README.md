@@ -188,6 +188,35 @@ Example MCP client connection settings:
 
 ---
 
+## Module 2.9: Gemini AI Agent Integration (`/api/agent/*`)
+
+The conversational ordering agent runs inside the same FastAPI backend (`backend/app/agent/`) using the official Google GenAI SDK (`google-genai`) with native function calling over the authenticated Streamable HTTP MCP server (`/mcp`).
+
+### Agent REST Endpoints (Bearer JWT Required)
+
+| Method | Path | Purpose |
+| :--- | :--- | :--- |
+| `POST` | `/api/agent/chat` | Multi-turn conversational turn invoking MCP tools via Gemini |
+| `GET` | `/api/agent/sessions` | List conversation sessions owned by the authenticated user |
+| `GET` | `/api/agent/sessions/{session_id}` | Retrieve message history and tool trace for one user-owned session |
+| `DELETE` | `/api/agent/sessions/{session_id}` | Delete a user-owned conversation session |
+
+### Environment Variables
+
+- `GEMINI_API_KEY`: Google Gemini API key (configured locally in `backend/.env`; never committed).
+- `GEMINI_MODEL`: Target Gemini model (defaults to `gemini-3.5-flash-lite`).
+- `AGENT_MAX_TOOL_ITERATIONS`: Maximum native tool-calling iterations per turn (defaults to `8`).
+
+### Safety & Confirmation Guardrails
+
+- **Preview-Before-Place**: `place_order` cannot run without a prior `preview_order` turn and is blocked programmatically in the same turn as `preview_order`.
+- **Explicit Confirmation**: Vague affirmations such as `"looks good"`, `"ok"`, or `"sounds good"` are rejected; explicit authorization is required before calling `place_order`.
+- **High-Value Gate (`> ₹2,000`)**: Orders strictly above ₹2,000 require `explicit_confirmed=true` and explicit confirmation.
+- **Diet, Jain, Allergen & Budget Rules**: User profile constraints and backend MCP validations cannot be bypassed.
+- **Prompt Injection Defense & User Isolation**: Untrusted restaurant/dish text is sanitized and wrapped with a data boundary; `user_id` is derived strictly from the validated Bearer JWT (`user_id` tool arguments are blocked), and raw JWTs are never stored in session history or sent to Gemini.
+
+---
+
 ## Quick Start & Testing (Windows PowerShell)
 
 ```powershell
@@ -209,7 +238,10 @@ python backend\scripts\verify_database.py
 # 6. Run backend dataset intent guardrail evaluation (34 backend-evaluable of 40 intents)
 .\.venv\Scripts\python.exe backend\scripts\evaluate_backend_intents.py
 
-# 7. Run unified FastAPI server locally
+# 7. Run offline conversational AI agent evaluation across all 40 intents (scripted Gemini double + real /mcp)
+.\.venv\Scripts\python.exe backend\scripts\evaluate_agent.py
+
+# 8. Run unified FastAPI server locally
 uvicorn app.main:app --app-dir backend --reload
 ```
 

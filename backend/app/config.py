@@ -41,7 +41,7 @@ class Settings(BaseSettings):
     mongodb_database: str = Field(default="twiggy_genie", alias="MONGODB_DATABASE")
 
     gemini_api_key: Optional[SecretStr] = Field(default=None, alias="GEMINI_API_KEY")
-    gemini_model: str = Field(default="gemini-2.5-flash", alias="GEMINI_MODEL")
+    gemini_model: str = Field(default="gemini-3.5-flash-lite", alias="GEMINI_MODEL")
 
     jwt_secret: Optional[SecretStr] = Field(default=None, alias="JWT_SECRET")
     jwt_algorithm: str = Field(default="HS256", alias="JWT_ALGORITHM")
@@ -63,6 +63,9 @@ class Settings(BaseSettings):
     )
     mcp_allowed_hosts: List[str] = Field(
         default_factory=list, alias="MCP_ALLOWED_HOSTS"
+    )
+    agent_max_tool_iterations: int = Field(
+        default=8, ge=1, le=20, alias="AGENT_MAX_TOOL_ITERATIONS"
     )
 
     def is_mongodb_configured(self) -> bool:
