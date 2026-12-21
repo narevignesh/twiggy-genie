@@ -13,7 +13,8 @@
 - **Phase 2 — Module 2.4 (Complete)**: User-scoped cart management APIs (`GET /api/cart`, `POST /api/cart/items`, `PATCH /api/cart/items/{dish_id}`, `DELETE /api/cart/items/{dish_id}`, `DELETE /api/cart`) with single-restaurant enforcement and decimal-safe pricing.
 - **Phase 2 — Module 2.5 (Complete)**: Order preview and confirmation workflow (`POST /api/orders/preview`) with dietary/allergen/budget guardrails and single-use expiring `confirmation_id` tokens (explicit confirmation required strictly above ₹2,000).
 - **Phase 2 — Module 2.6 (Complete)**: Order placement, simulated tracking, cancellation, and history APIs (`POST /api/orders`, `GET /api/orders`, `GET /api/orders/{order_id}`, `GET /api/orders/{order_id}/tracking`, `PATCH /api/orders/{order_id}/status`, `POST /api/orders/{order_id}/cancel`).
-- **Upcoming**: Phase 2 Module 2.7 (full end-to-end backend testing), Phase 3 (`/mcp` server & Gemini AI agent), and React frontend.
+- **Phase 2 — Module 2.7 (Complete)**: Comprehensive backend testing & validation (E2E REST, security, isolated MongoDB Atlas integration & concurrency, and dataset intent guardrail evaluation).
+- **Upcoming**: Phase 3 (`/mcp` Streamable HTTP server tools & Gemini AI agent) and React frontend.
 
 ---
 
@@ -162,7 +163,13 @@ python backend\scripts\verify_database.py
 # 4. Run automated backend tests (isolated in-memory DB fixtures)
 .\.venv\Scripts\python.exe -m pytest backend\tests -v
 
-# 5. Run unified FastAPI server locally
+# 5. Run isolated MongoDB Atlas integration & concurrency verification (uses temp DB, drops after)
+.\.venv\Scripts\python.exe backend\scripts\verify_atlas_integration.py
+
+# 6. Run backend dataset intent guardrail evaluation (34 backend-evaluable of 40 intents)
+.\.venv\Scripts\python.exe backend\scripts\evaluate_backend_intents.py
+
+# 7. Run unified FastAPI server locally
 uvicorn app.main:app --app-dir backend --reload
 ```
 

@@ -1,6 +1,6 @@
 # Twiggy Genie — System Architecture
 
-> **Status Notice:** Phase 1 (scaffolding, MongoDB Atlas, dataset import, health checks) and Phase 2 Modules 2.1–2.6 (authentication & user profiles, restaurant APIs, menu & dish APIs, cart management, order preview & confirmation, order placement/tracking/cancellation/history) are implemented. Module 2.7, `/mcp` tools, Gemini AI agent, and React frontend are upcoming. **No services are deployed yet.**
+> **Status Notice:** Phase 1 (scaffolding, MongoDB Atlas, dataset import, health checks) and Phase 2 Modules 2.1–2.7 (authentication & user profiles, restaurant APIs, menu & dish APIs, cart management, order preview & confirmation, order placement/tracking/cancellation/history, and backend testing/validation) are implemented. Phase 3 (`/mcp` Streamable HTTP tools, Gemini AI agent) and React frontend are upcoming. **No services are deployed yet.**
 
 ---
 
@@ -91,6 +91,10 @@
 - `backend/tests/test_cart.py`: Empty & populated cart views, add/increment/update/remove/clear flows, single-restaurant conflict, closed restaurant & unavailable dish rejection, dish-restaurant mismatch, quantity boundary validation, decimal-safe pricing & live MongoDB price recalculation, configurable delivery-fee threshold, user ownership & isolation, unauthorized access (`401`), and sanitized `503` database error handling.
 - `backend/tests/test_order_preview.py`: Eligible order preview (without placing an order), empty cart & unauthenticated rejection, missing/closed restaurant & unavailable dish checks, live price & delivery-fee recalculation, dietary (veg/Jain) & conservative allergen (including missing allergen data) guardrails, budget validation, ₹2,000 confirmation threshold (below/equal/above), confirmation ownership, expiry, cart/price invalidation, single-use, multi-threaded atomic consumption, tamper protection, and sanitized `503` database error handling.
 - `backend/tests/test_orders.py`: Order placement with valid & high-value confirmation, duplicate/concurrent/expired/foreign/tampered confirmation prevention, cart version & snapshot drift rejection, conditional cart-clearing race protection, simulated lifecycle tracking (`PLACED` → `DELIVERED`), cancellation eligibility & duplicate rejection, user-isolated paginated order history, and sanitized `503` database error handling.
+- `backend/tests/test_end_to_end_and_security.py`: Full end-to-end journey across Modules 2.1–2.6, concurrent cart version conflict, missing/invalid/expired JWT enforcement on all protected routes, payload spoofing & NoSQL operator injection rejection, oversized input bounds, and credential non-leakage.
+- `backend/scripts/verify_atlas_integration.py` & `backend/scripts/evaluate_backend_intents.py`: Non-destructive MongoDB Atlas transaction/index/concurrency verification (using a temporary database) and deterministic backend guardrail evaluation against `intents.json`.
+
+> **Phase 3 / M6 Gap Note:** `backend/app/mcp/` is currently a placeholder package (`__init__.py` only); the 8 MCP tools (`search_restaurants`, `get_menu`, `add_to_cart`, `view_cart`, `preview_order`, `place_order`, `track_order`, `cancel_order`) and the 6 conversational `asks_clarifying_question` agent intents (`M6`) will be implemented in Phase 3+.
 
 ### 4. Planned Components (Upcoming Phases)
 - **React Frontend (`frontend/`)**: Deployed separately on **Vercel**.
