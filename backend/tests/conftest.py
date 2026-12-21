@@ -21,6 +21,12 @@ from app.config import get_settings  # noqa: E402
 from app.main import app  # noqa: E402
 
 
+class _UpdateResult:
+    def __init__(self, matched_count: int, modified_count: int) -> None:
+        self.matched_count = matched_count
+        self.modified_count = modified_count
+
+
 class InMemoryCollection:
     """Minimal in-memory PyMongo collection double supporting Module 2.1 operations."""
 
@@ -130,7 +136,7 @@ class InMemoryCollection:
         query: Dict[str, Any],
         update: Dict[str, Any],
         upsert: bool = False,
-    ) -> None:
+    ) -> _UpdateResult:
         for idx, doc in enumerate(self._docs):
             if self._matches(doc, query):
                 updated = deepcopy(doc)
@@ -138,7 +144,7 @@ class InMemoryCollection:
                     updated.update(deepcopy(update["$set"]))
                 self._check_unique(updated, ignore_index=idx)
                 self._docs[idx] = updated
-                return
+                return _UpdateResult(matched_count=1, modified_count=1)
         if upsert:
             new_doc = deepcopy(query)
             if "$setOnInsert" in update:
@@ -150,6 +156,8 @@ class InMemoryCollection:
                 self._counter += 1
             self._check_unique(new_doc)
             self._docs.append(new_doc)
+            return _UpdateResult(matched_count=0, modified_count=0)
+        return _UpdateResult(matched_count=0, modified_count=0)
 
 
 class InMemoryDatabase:

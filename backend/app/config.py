@@ -47,6 +47,15 @@ class Settings(BaseSettings):
     jwt_algorithm: str = Field(default="HS256", alias="JWT_ALGORITHM")
     jwt_expire_minutes: int = Field(default=1440, alias="JWT_EXPIRE_MINUTES")
 
+    currency: str = Field(default="INR", alias="APP_CURRENCY")
+    delivery_fee_inr: float = Field(default=30.0, ge=0.0, alias="DELIVERY_FEE_INR")
+    free_delivery_threshold_inr: Optional[float] = Field(
+        default=500.0, ge=0.0, alias="FREE_DELIVERY_THRESHOLD_INR"
+    )
+    max_cart_item_quantity: int = Field(
+        default=50, ge=1, le=500, alias="MAX_CART_ITEM_QUANTITY"
+    )
+
     def is_mongodb_configured(self) -> bool:
         """Check whether a non-placeholder MongoDB URI is configured."""
         if self.mongodb_uri is None:

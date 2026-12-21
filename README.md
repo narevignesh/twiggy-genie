@@ -10,7 +10,8 @@
 - **Phase 2 — Module 2.1 (Complete)**: Authentication (`POST /api/auth/register`, `POST /api/auth/login`, `GET /api/auth/me`) and user-scoped profile management (`GET /api/profile`, `PUT /api/profile`, `PATCH /api/profile`).
 - **Phase 2 — Module 2.2 (Complete)**: Restaurant search, filtering, availability, and delivery ETA APIs (`GET /api/restaurants`, `GET /api/restaurants/{restaurant_id}`, `GET /api/restaurants/{restaurant_id}/availability`).
 - **Phase 2 — Module 2.3 (Complete)**: Menu and dish APIs (`GET /api/restaurants/{restaurant_id}/menu`, `GET /api/dishes/{dish_id}`) with veg type, Jain-friendly, price, spice level, and allergen exclusion filters.
-- **Upcoming**: Phase 2 Modules 2.4–2.7 (cart, order preview/confirmation, order placement/tracking, full integration testing), Phase 3 (`/mcp` server & Gemini AI agent), and React frontend.
+- **Phase 2 — Module 2.4 (Complete)**: User-scoped cart management APIs (`GET /api/cart`, `POST /api/cart/items`, `PATCH /api/cart/items/{dish_id}`, `DELETE /api/cart/items/{dish_id}`, `DELETE /api/cart`) with single-restaurant enforcement and decimal-safe pricing.
+- **Upcoming**: Phase 2 Modules 2.5–2.7 (order preview/confirmation, order placement/tracking, full integration testing), Phase 3 (`/mcp` server & Gemini AI agent), and React frontend.
 
 ---
 
@@ -75,6 +76,30 @@
 - `sort_by`: `rating` (default), `price`, `spice_level`, `prep_minutes`, or `name`
 - `sort_order`: `desc` (default) or `asc`
 - `page` (`>= 1`, default `1`) & `page_size` (`1`–`100`, default `25`)
+
+---
+
+## Module 2.4: Cart Management APIs
+
+All cart endpoints require `Authorization: Bearer <token>` and are strictly scoped to the authenticated user.
+
+### Endpoints
+
+| Method | Path | Description |
+| :--- | :--- | :--- |
+| `GET` | `/api/cart` | View the authenticated user's cart with recalculated totals |
+| `POST` | `/api/cart/items` | Add a dish (or increment quantity if already present) |
+| `PATCH` | `/api/cart/items/{dish_id}` | Update quantity of an existing cart item (`1`–`50`) |
+| `DELETE` | `/api/cart/items/{dish_id}` | Remove an item from the cart and recalculate totals |
+| `DELETE` | `/api/cart` | Clear all items from the authenticated user's cart |
+
+### Cart Business Rules & Pricing
+
+- **Ownership & Isolation**: Each user has at most one cart (`carts.user_id` unique index); cross-user access is blocked.
+- **Single-Restaurant Rule**: A cart can hold items from only one open restaurant at a time. Adding from another restaurant returns `409 Conflict` prompting the user to clear the cart first.
+- **Duplicate Dish Rule**: Adding a dish already in the cart increments its quantity (up to `MAX_CART_ITEM_QUANTITY=50`).
+- **Server-Side Decimal Pricing**: Prices are always read from MongoDB `dishes` using `Decimal` (`ROUND_HALF_UP` to 2 decimal places). Client-supplied price fields are rejected.
+- **Delivery Fee Policy (Configurable)**: Empty carts have `0.00` delivery fee. Non-empty carts use `DELIVERY_FEE_INR` (default `30.00` INR) unless `subtotal >= FREE_DELIVERY_THRESHOLD_INR` (default `500.00` INR), in which case delivery is `0.00` INR. Currency defaults to `INR`.
 
 ---
 
