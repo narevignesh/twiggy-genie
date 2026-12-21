@@ -1,6 +1,6 @@
 # Twiggy Genie — System Architecture
 
-> **Status Notice:** Phase 1 (scaffolding, MongoDB Atlas, dataset import, health checks) and Phase 2 Modules 2.1–2.5 (authentication & user profiles, restaurant APIs, menu & dish APIs, cart management, order preview & confirmation) are implemented. Remaining Phase 2 modules, `/mcp` tools, Gemini AI agent, and React frontend are upcoming. **No services are deployed yet.**
+> **Status Notice:** Phase 1 (scaffolding, MongoDB Atlas, dataset import, health checks) and Phase 2 Modules 2.1–2.6 (authentication & user profiles, restaurant APIs, menu & dish APIs, cart management, order preview & confirmation, order placement/tracking/cancellation/history) are implemented. Module 2.7, `/mcp` tools, Gemini AI agent, and React frontend are upcoming. **No services are deployed yet.**
 
 ---
 
@@ -59,6 +59,7 @@
   uvicorn app.main:app --app-dir backend --host 0.0.0.0 --port $PORT
   ```
 - **Single entry point** (`backend/app/main.py`):
+  - Initializes required MongoDB unique and lookup indexes on startup (`lifespan`) when configured.
   - Serves health checks (`/`, `/health`, `/health/database`).
   - Mounts REST API routers from `backend/app/api/`:
     - `auth.py`: `/api/auth/register`, `/api/auth/login`, `/api/auth/me`
@@ -66,7 +67,7 @@
     - `restaurants.py`: `/api/restaurants`, `/api/restaurants/{restaurant_id}`, `/api/restaurants/{restaurant_id}/availability`
     - `menu.py`: `/api/restaurants/{restaurant_id}/menu`, `/api/dishes/{dish_id}`
     - `cart.py`: `/api/cart`, `/api/cart/items`, `/api/cart/items/{dish_id}`
-    - `orders.py`: `/api/orders/preview`
+    - `orders.py`: `/api/orders/preview`, `/api/orders`, `/api/orders/{order_id}`, `/api/orders/{order_id}/tracking`, `/api/orders/{order_id}/status`, `/api/orders/{order_id}/cancel`
   - Maps shared domain `ServiceError` subclasses (`401`, `403`, `404`, `409`, `422`, `503`) to JSON responses.
   - Will mount the MCP Streamable HTTP endpoint at `/mcp` (`backend/app/mcp/`) in Phase 3.
 - **Strict layering rule**:
@@ -88,7 +89,8 @@
 - `backend/tests/test_restaurants.py`: Search & regex-injection safety, city/cuisine/rating/price-band/veg-availability/open-closed filters, detail & availability endpoints, invalid/missing IDs, pagination/sorting, Haversine ETA calculation, invalid query parameters, and sanitized `503` database error handling.
 - `backend/tests/test_menu.py`: Restaurant menu retrieval, dish detail lookup, keyword & regex-injection safety, veg_type/jain_friendly/price/spice_level/exclude_allergens filters, sorting/pagination, invalid/missing IDs, invalid query parameters, and sanitized `503` database error handling.
 - `backend/tests/test_cart.py`: Empty & populated cart views, add/increment/update/remove/clear flows, single-restaurant conflict, closed restaurant & unavailable dish rejection, dish-restaurant mismatch, quantity boundary validation, decimal-safe pricing & live MongoDB price recalculation, configurable delivery-fee threshold, user ownership & isolation, unauthorized access (`401`), and sanitized `503` database error handling.
-- `backend/tests/test_order_preview.py`: Eligible order preview (without placing an order), empty cart & unauthenticated rejection, missing/closed restaurant & unavailable dish checks, live price & delivery-fee recalculation, dietary (veg/Jain) & conservative allergen (including missing allergen data) guardrails, budget validation, ₹2,000 confirmation threshold (below/equal/above), confirmation ownership, expiry, cart/price invalidation, single-use & tamper protection, and sanitized `503` database error handling.
+- `backend/tests/test_order_preview.py`: Eligible order preview (without placing an order), empty cart & unauthenticated rejection, missing/closed restaurant & unavailable dish checks, live price & delivery-fee recalculation, dietary (veg/Jain) & conservative allergen (including missing allergen data) guardrails, budget validation, ₹2,000 confirmation threshold (below/equal/above), confirmation ownership, expiry, cart/price invalidation, single-use, multi-threaded atomic consumption, tamper protection, and sanitized `503` database error handling.
+- `backend/tests/test_orders.py`: Order placement with valid & high-value confirmation, duplicate/concurrent/expired/foreign/tampered confirmation prevention, cart version & snapshot drift rejection, conditional cart-clearing race protection, simulated lifecycle tracking (`PLACED` → `DELIVERED`), cancellation eligibility & duplicate rejection, user-isolated paginated order history, and sanitized `503` database error handling.
 
 ### 4. Planned Components (Upcoming Phases)
 - **React Frontend (`frontend/`)**: Deployed separately on **Vercel**.

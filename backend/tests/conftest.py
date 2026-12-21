@@ -218,6 +218,14 @@ class InMemoryCollection:
                     modified += 1
             return _UpdateResult(matched_count=matched, modified_count=modified)
 
+    def delete_one(self, query: Dict[str, Any]) -> int:
+        with self._lock:
+            for idx, doc in enumerate(self._docs):
+                if self._matches(doc, query):
+                    self._docs.pop(idx)
+                    return 1
+            return 0
+
 
 class InMemoryDatabase:
     """Minimal in-memory PyMongo database double."""

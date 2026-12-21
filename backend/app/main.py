@@ -5,6 +5,8 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
 
+from pymongo.errors import PyMongoError
+
 from app.api.auth import router as auth_router
 from app.api.cart import router as cart_router
 from app.api.menu import router as menu_router
@@ -12,13 +14,28 @@ from app.api.orders import router as orders_router
 from app.api.profile import router as profile_router
 from app.api.restaurants import router as restaurants_router
 from app.config import get_settings
-from app.database import close_mongo_client, ping_database
+from app.database import close_mongo_client, get_database, ping_database
+from app.services.auth_service import ensure_auth_indexes
+from app.services.cart_service import ensure_cart_indexes
 from app.services.exceptions import ServiceError
+from app.services.order_service import (
+    ensure_order_confirmation_indexes,
+    ensure_order_indexes,
+)
 
 
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
-    """Manage application startup and clean database client shutdown."""
+    """Initialize database indexes when configured and clean up client on shutdown."""
+    if settings.is_mongodb_configured():
+        try:
+            db = get_database()
+            ensure_auth_indexes(db)
+            ensure_cart_indexes(db)
+            ensure_order_confirmation_indexes(db)
+            ensure_order_indexes(db)
+        except (PyMongoError, ValueError):
+            pass
     yield
     close_mongo_client()
 

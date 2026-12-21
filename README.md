@@ -12,7 +12,8 @@
 - **Phase 2 — Module 2.3 (Complete)**: Menu and dish APIs (`GET /api/restaurants/{restaurant_id}/menu`, `GET /api/dishes/{dish_id}`) with veg type, Jain-friendly, price, spice level, and allergen exclusion filters.
 - **Phase 2 — Module 2.4 (Complete)**: User-scoped cart management APIs (`GET /api/cart`, `POST /api/cart/items`, `PATCH /api/cart/items/{dish_id}`, `DELETE /api/cart/items/{dish_id}`, `DELETE /api/cart`) with single-restaurant enforcement and decimal-safe pricing.
 - **Phase 2 — Module 2.5 (Complete)**: Order preview and confirmation workflow (`POST /api/orders/preview`) with dietary/allergen/budget guardrails and single-use expiring `confirmation_id` tokens (explicit confirmation required strictly above ₹2,000).
-- **Upcoming**: Phase 2 Modules 2.6–2.7 (order placement/tracking, full integration testing), Phase 3 (`/mcp` server & Gemini AI agent), and React frontend.
+- **Phase 2 — Module 2.6 (Complete)**: Order placement, simulated tracking, cancellation, and history APIs (`POST /api/orders`, `GET /api/orders`, `GET /api/orders/{order_id}`, `GET /api/orders/{order_id}/tracking`, `PATCH /api/orders/{order_id}/status`, `POST /api/orders/{order_id}/cancel`).
+- **Upcoming**: Phase 2 Module 2.7 (full end-to-end backend testing), Phase 3 (`/mcp` server & Gemini AI agent), and React frontend.
 
 ---
 
@@ -117,7 +118,32 @@ All cart endpoints require `Authorization: Bearer <token>` and are strictly scop
 - **Diet & Allergens**: Validates every cart item against the user's `user_profiles` (`veg`, `egg`, `nonveg`, `jain`, and `allergens`) using live MongoDB dish records. Missing/uncertain `allergens` data is rejected conservatively when the user has allergen restrictions. Conflicting previews are rejected (`422`) without modifying the cart.
 - **Budget**: When `profile.budget` is configured, previews whose server-calculated `grand_total > budget` are rejected (`422`) showing both totals. No default budget is invented if unset.
 - **₹2,000 Confirmation Gate**: `requires_explicit_confirmation` is `true` only when `grand_total > 2000.00` (`false` when `<= 2000.00`, including exactly `2000.00`).
-- **Confirmation ID Lifecycle**: Cryptographically random (`CONF_...`), stored server-side in `order_confirmations`, bound to `user_id`, `cart_id`, `cart_version`, and SHA-256 `snapshot_hash`, single-use, expires after `ORDER_CONFIRMATION_TTL_MINUTES` (default `10` minutes), and automatically invalidated if the cart or dish prices change.
+- **Confirmation ID Lifecycle**: Cryptographically random (`CONF_...`), stored server-side in `order_confirmations`, bound to `user_id`, `cart_id`, `cart_version`, and SHA-256 `snapshot_hash`, single-use (consumed atomically via `find_one_and_update`), expires after `ORDER_CONFIRMATION_TTL_MINUTES` (default `10` minutes), and automatically invalidated if the cart or dish prices change.
+
+---
+
+## Module 2.6: Order Placement, Tracking & Cancellation
+
+All order endpoints require `Authorization: Bearer <token>` and enforce user ownership.
+
+### Endpoints
+
+| Method | Path | Description |
+| :--- | :--- | :--- |
+| `POST` | `/api/orders` | Atomically consume `confirmation_id`, persist immutable order snapshot, and conditionally clear matching cart |
+| `GET` | `/api/orders` | Paginated order history for the authenticated user (newest first) |
+| `GET` | `/api/orders/{order_id}` | Retrieve user-owned order snapshot and persisted status timeline |
+| `GET` | `/api/orders/{order_id}/tracking` | Retrieve persisted order tracking details and status timeline |
+| `PATCH` | `/api/orders/{order_id}/status` | Advance order through valid simulated lifecycle transitions |
+| `POST` | `/api/orders/{order_id}/cancel` | Cancel an eligible order (`PLACED` or `ACCEPTED`) |
+
+### Order Lifecycle, Cancellation & Limitations
+
+- **Status Lifecycle**: `PLACED → ACCEPTED → PREPARING → OUT_FOR_DELIVERY → DELIVERED` (invalid jumps or updates to terminal `DELIVERED`/`CANCELLED` orders return `409 Conflict`).
+- **Consistency Strategy**: Multi-collection order placement, status transitions, and cancellations run inside a MongoDB `ClientSession` transaction when connected to a replica-set deployment (such as MongoDB Atlas), and fall back to compensating rollbacks with atomic `find_one_and_update` checks on standalone/in-memory databases so `orders` and `order_status_history` do not silently diverge.
+- **Cancellation Rules**: Orders can be cancelled only while `PLACED` or `ACCEPTED`. Cancellation once `PREPARING`, `OUT_FOR_DELIVERY`, `DELIVERED`, or already `CANCELLED` is rejected (`409 Conflict`).
+- **Tracking Limitation**: Tracking uses persisted `orders` and `order_status_history` transitions (`simulated_tracking: true`); live GPS/courier telemetry is not implemented.
+- **Refund Limitation**: Payment gateway integration and refund processing are **not supported** (`refund_supported: false`).
 
 ---
 

@@ -3,6 +3,7 @@
 from datetime import datetime, timezone
 from typing import Any, Dict, Optional
 
+from pymongo.client_session import ClientSession
 from pymongo.database import Database
 
 from app.database import get_database
@@ -37,15 +38,25 @@ def get_user_profile(
     user_id: str,
     actor_user_id: Optional[str] = None,
     db: Optional[Database] = None,
+    session: Optional[ClientSession] = None,
 ) -> Dict[str, Any]:
     """Return the authenticated user's profile, creating defaults if missing."""
     _assert_ownership(user_id, actor_user_id)
     target_db = _resolve_db(db)
 
-    if target_db["users"].find_one({"id": user_id}, {"_id": 1}) is None:
+    user_exists = (
+        target_db["users"].find_one({"id": user_id}, {"_id": 1}, session=session)
+        if session is not None
+        else target_db["users"].find_one({"id": user_id}, {"_id": 1})
+    )
+    if user_exists is None:
         raise NotFoundError("User not found.")
 
-    profile = target_db["user_profiles"].find_one({"user_id": user_id}, {"_id": 0})
+    profile = (
+        target_db["user_profiles"].find_one({"user_id": user_id}, {"_id": 0}, session=session)
+        if session is not None
+        else target_db["user_profiles"].find_one({"user_id": user_id}, {"_id": 0})
+    )
     if profile is None:
         now = datetime.now(timezone.utc)
         profile = {

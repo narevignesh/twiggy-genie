@@ -60,6 +60,7 @@ def get_mongo_client() -> MongoClient:
     uri = settings.mongodb_uri.get_secret_value().strip()
     _client = MongoClient(
         uri,
+        tz_aware=True,
         serverSelectionTimeoutMS=10000,
         connectTimeoutMS=10000,
         socketTimeoutMS=30000,
