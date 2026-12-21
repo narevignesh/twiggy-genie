@@ -1,6 +1,6 @@
-# Twiggy Genie — Intended System Architecture
+# Twiggy Genie — System Architecture
 
-> **Status Notice:** This document describes the **intended target architecture** across all project phases. Currently, only **Phase 1** (project scaffolding, MongoDB Atlas connectivity, dataset import, and FastAPI health endpoints) is implemented. **No services are deployed yet.**
+> **Status Notice:** Phase 1 (scaffolding, MongoDB Atlas, dataset import, health checks), Phase 2 Module 2.1 (authentication & user profiles), and Phase 2 Module 2.2 (restaurant discovery, filtering, availability, and ETA APIs) are implemented. Remaining Phase 2 modules, `/mcp` tools, Gemini AI agent, and React frontend are upcoming. **No services are deployed yet.**
 
 ---
 
@@ -12,7 +12,8 @@
 |  React Frontend   |                                |         backend/app/main.py                       |
 |    (Vercel)       | <----------------------------- |                                                   |
 +-------------------+          SSE / JSON            |  - REST APIs: backend/app/api/                    |
-                                                     |  - MCP Server (Streamable HTTP at /mcp):          |
+                                                     |      auth.py, profile.py, restaurants.py          |
+                                                     |  - MCP Server (Streamable HTTP at /mcp, Phase 3): |
                                                      |      backend/app/mcp/                             |
                                                      |  - Health Checks: /, /health, /health/database    |
                                                      +-------------------------+-------------------------+
@@ -22,6 +23,8 @@
                                                                                v
                                                      +---------------------------------------------------+
                                                      |     Shared Services: backend/app/services/        |
+                                                     |      auth_service.py, profile_service.py,         |
+                                                     |      restaurant_service.py                        |
                                                      |  (All MongoDB operations & critical domain rules) |
                                                      +-------------------------+-------------------------+
                                                                                |
@@ -46,7 +49,7 @@
 
 ---
 
-## Architectural Rules & Component Responsibilities (Planned)
+## Implemented Backend Layers (Phase 2: Modules 2.1 & 2.2)
 
 ### 1. Unified FastAPI + MCP Backend (`backend/`)
 - Hosted as a **single Render Web Service** using:
@@ -55,20 +58,30 @@
   ```
 - **Single entry point** (`backend/app/main.py`):
   - Serves health checks (`/`, `/health`, `/health/database`).
-  - Mounts REST API routers from `backend/app/api/`.
-  - Mounts the MCP Streamable HTTP endpoint at `/mcp` from `backend/app/mcp/`.
+  - Mounts REST API routers from `backend/app/api/`:
+    - `auth.py`: `/api/auth/register`, `/api/auth/login`, `/api/auth/me`
+    - `profile.py`: `/api/profile` (`GET`, `PUT`, `PATCH`)
+    - `restaurants.py`: `/api/restaurants`, `/api/restaurants/{restaurant_id}`, `/api/restaurants/{restaurant_id}/availability`
+  - Maps shared domain `ServiceError` subclasses (`401`, `403`, `404`, `409`, `422`, `503`) to JSON responses.
+  - Will mount the MCP Streamable HTTP endpoint at `/mcp` (`backend/app/mcp/`) in Phase 3.
 - **Strict layering rule**:
-  - Both REST API routes (`backend/app/api/`) and MCP tools (`backend/app/mcp/`) **must call the same shared service functions** in `backend/app/services/`.
+  - Both REST API routes (`backend/app/api/`) and future MCP tools (`backend/app/mcp/`) **call the same shared service functions** in `backend/app/services/` (`auth_service.py`, `profile_service.py`, `restaurant_service.py`).
   - MCP tools **must not directly access MongoDB**; all database queries, mutations, and critical business rules live in `backend/app/services/`.
+- **Validation & Security**:
+  - Request/response validation via Pydantic schemas (`backend/app/schemas/`).
+  - Query inputs are strictly validated and regex-escaped (`re.escape`) to prevent MongoDB operator injection; internal `_id` fields are projected out; database errors never leak connection URIs or credentials; restaurant `description` fields are treated strictly as untrusted data.
 
-### 2. React Frontend (`frontend/`)
-- Deployed separately on **Vercel**.
-- Provides interactive restaurant/menu browsing, cart management, and conversational AI ordering, communicating with the unified Render backend over HTTPS.
+### 2. Restaurant ETA & Availability Logic (`backend/app/services/restaurant_service.py`)
+- Computes dish availability counts (`total_dishes`, `veg_dish_count`, `jain_friendly_count`, `has_veg`) from `dishes` via indexed `restaurant_id` lookup.
+- Computes `prep_minutes` from the rounded average of the restaurant's dish `prep_minutes` (default `20` if no dishes).
+- When `lat` and `lng` are provided, computes Haversine `distance_km` and `travel_minutes = max(5, round((distance_km / 25.0) * 60 + 5))` (`eta_basis = "distance_based"`). Otherwise uses `travel_minutes = 15` (`eta_basis = "default_estimate"`).
+- `accepting_orders` requires both `is_open == True` and `total_dishes > 0`.
 
-### 3. Gemini AI Agent (`agent/`)
-- Powered by Google Gemini (`gemini-2.5-flash`).
-- Connects to the MCP Streamable HTTP endpoint at `/mcp` to discover restaurants, inspect menus, manage carts, and place orders while respecting dietary/allergen constraints, confirmation gates, and prompt-injection defenses.
+### 3. Automated Test Coverage (`backend/tests/`)
+- `backend/tests/conftest.py`: Isolated in-memory PyMongo collection/database test double overriding `get_db` (never touches production MongoDB Atlas).
+- `backend/tests/test_auth_and_profile.py`: Registration, login, bcrypt hashing, Bearer JWT validation/expiration, profile `GET`/`PUT`/`PATCH`, cross-user isolation.
+- `backend/tests/test_restaurants.py`: Search & regex-injection safety, city/cuisine/rating/price-band/veg-availability/open-closed filters, detail & availability endpoints, invalid/missing IDs, pagination/sorting, Haversine ETA calculation, invalid query parameters, and sanitized `503` database error handling.
 
-### 4. MongoDB Atlas (`twiggy_genie`)
-- Cloud-hosted MongoDB persistence layer storing seeded catalog data (`restaurants`, `dishes`) and transactional/user collections (`users`, `user_profiles`, `carts`, `orders`, `order_confirmations`, `order_status_history`).
-- Enforces unique dataset ID indexes (`restaurants.id`, `dishes.id`) and relational lookup indexes (`dishes.restaurant_id`).
+### 4. Planned Components (Upcoming Phases)
+- **React Frontend (`frontend/`)**: Deployed separately on **Vercel**.
+- **Gemini AI Agent (`agent/`)**: Powered by `gemini-2.5-flash`, connecting to `/mcp` with dietary/allergen enforcement, confirmation gates, and prompt-injection defense.

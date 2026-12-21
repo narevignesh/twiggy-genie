@@ -1,12 +1,16 @@
-"""FastAPI entrypoint for Twiggy Genie Phase 1."""
+"""FastAPI entrypoint for Twiggy Genie unified backend."""
 
 from contextlib import asynccontextmanager
 
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
 
+from app.api.auth import router as auth_router
+from app.api.profile import router as profile_router
+from app.api.restaurants import router as restaurants_router
 from app.config import get_settings
 from app.database import close_mongo_client, ping_database
+from app.services.exceptions import ServiceError
 
 
 @asynccontextmanager
@@ -20,10 +24,24 @@ settings = get_settings()
 
 app = FastAPI(
     title=settings.app_name,
-    description="Twiggy Genie AI-powered food ordering backend (Phase 1 setup).",
-    version="0.1.0",
+    description="Twiggy Genie AI-powered food ordering backend.",
+    version="0.2.0",
     lifespan=lifespan,
 )
+
+
+@app.exception_handler(ServiceError)
+def handle_service_error(_request: Request, exc: ServiceError) -> JSONResponse:
+    """Convert shared service domain exceptions into JSON HTTP responses."""
+    return JSONResponse(
+        status_code=exc.status_code,
+        content={"detail": exc.message},
+    )
+
+
+app.include_router(auth_router)
+app.include_router(profile_router)
+app.include_router(restaurants_router)
 
 
 @app.get("/", tags=["root"])
@@ -32,7 +50,7 @@ def read_root():
     return {
         "service": settings.app_name,
         "environment": settings.app_env,
-        "phase": 1,
+        "phase": 2,
         "status": "running",
     }
 

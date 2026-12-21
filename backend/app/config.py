@@ -44,6 +44,8 @@ class Settings(BaseSettings):
     gemini_model: str = Field(default="gemini-2.5-flash", alias="GEMINI_MODEL")
 
     jwt_secret: Optional[SecretStr] = Field(default=None, alias="JWT_SECRET")
+    jwt_algorithm: str = Field(default="HS256", alias="JWT_ALGORITHM")
+    jwt_expire_minutes: int = Field(default=1440, alias="JWT_EXPIRE_MINUTES")
 
     def is_mongodb_configured(self) -> bool:
         """Check whether a non-placeholder MongoDB URI is configured."""
@@ -62,6 +64,17 @@ class Settings(BaseSettings):
         if not raw:
             return False
         return raw != "your_new_gemini_api_key"
+
+    def get_jwt_secret(self) -> str:
+        """Return validated JWT secret without exposing it."""
+        if self.jwt_secret is None:
+            raise RuntimeError("JWT_SECRET is not configured.")
+        raw = self.jwt_secret.get_secret_value().strip()
+        if not raw or raw == "replace_with_a_secure_random_secret":
+            raise RuntimeError(
+                "JWT_SECRET must be set to a secure non-placeholder value."
+            )
+        return raw
 
 
 @lru_cache(maxsize=1)
