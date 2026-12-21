@@ -4,7 +4,7 @@ from functools import lru_cache
 from pathlib import Path
 from typing import List, Optional
 
-from pydantic import Field, SecretStr
+from pydantic import Field, SecretStr, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 BACKEND_DIR = Path(__file__).resolve().parent.parent
@@ -64,9 +64,33 @@ class Settings(BaseSettings):
     mcp_allowed_hosts: List[str] = Field(
         default_factory=list, alias="MCP_ALLOWED_HOSTS"
     )
+    cors_origins: List[str] = Field(
+        default_factory=lambda: [
+            "http://localhost:5173",
+            "http://127.0.0.1:5173",
+        ],
+        alias="CORS_ORIGINS",
+    )
     agent_max_tool_iterations: int = Field(
         default=8, ge=1, le=20, alias="AGENT_MAX_TOOL_ITERATIONS"
     )
+
+    @field_validator("cors_origins", mode="before")
+    @classmethod
+    def validate_cors_origins(cls, value: object) -> List[str]:
+        if isinstance(value, str):
+            raw_items = [item.strip() for item in value.split(",") if item.strip()]
+        elif isinstance(value, list):
+            raw_items = [str(item).strip() for item in value if str(item).strip()]
+        else:
+            raise ValueError("CORS_ORIGINS must be a comma-separated string or list.")
+
+        cleaned = [item.rstrip("/") for item in raw_items]
+        if "*" in cleaned:
+            raise ValueError(
+                "CORS_ORIGINS cannot contain wildcard '*' when allow_credentials=True."
+            )
+        return cleaned
 
     def is_mongodb_configured(self) -> bool:
         """Check whether a non-placeholder MongoDB URI is configured."""

@@ -3,6 +3,7 @@
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, Request
+from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
 from pymongo.errors import PyMongoError
@@ -54,6 +55,13 @@ app = FastAPI(
     description="Twiggy Genie AI-powered food ordering backend.",
     version="0.2.0",
     lifespan=lifespan,
+)
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=settings.cors_origins,
+    allow_credentials=True,
+    allow_methods=["*"],
+    allow_headers=["*"],
 )
 bind_fastapi_app(app)
 
