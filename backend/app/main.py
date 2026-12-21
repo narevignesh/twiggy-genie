@@ -6,6 +6,7 @@ from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
 
 from app.api.auth import router as auth_router
+from app.api.menu import router as menu_router
 from app.api.profile import router as profile_router
 from app.api.restaurants import router as restaurants_router
 from app.config import get_settings
@@ -42,6 +43,7 @@ def handle_service_error(_request: Request, exc: ServiceError) -> JSONResponse:
 app.include_router(auth_router)
 app.include_router(profile_router)
 app.include_router(restaurants_router)
+app.include_router(menu_router)
 
 
 @app.get("/", tags=["root"])

@@ -56,6 +56,13 @@ class InMemoryCollection:
                     return False
                 if "$in" in condition and value not in condition["$in"]:
                     return False
+                if "$nin" in condition:
+                    excluded = condition["$nin"]
+                    if isinstance(value, list):
+                        if any(item in excluded for item in value):
+                            return False
+                    elif value in excluded:
+                        return False
             elif value != condition:
                 return False
         return True

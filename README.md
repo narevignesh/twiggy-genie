@@ -9,7 +9,8 @@
 - **Phase 1 (Complete)**: Project scaffolding, `.venv`, MongoDB Atlas connection (`twiggy_genie`), safe dataset ZIP extraction, idempotent import (`120` restaurants, `3000` dishes), verification script, and health endpoints (`/`, `/health`, `/health/database`).
 - **Phase 2 — Module 2.1 (Complete)**: Authentication (`POST /api/auth/register`, `POST /api/auth/login`, `GET /api/auth/me`) and user-scoped profile management (`GET /api/profile`, `PUT /api/profile`, `PATCH /api/profile`).
 - **Phase 2 — Module 2.2 (Complete)**: Restaurant search, filtering, availability, and delivery ETA APIs (`GET /api/restaurants`, `GET /api/restaurants/{restaurant_id}`, `GET /api/restaurants/{restaurant_id}/availability`).
-- **Upcoming**: Phase 2 Modules 2.3–2.7 (menu, cart, order preview/confirmation, order placement/tracking, full integration testing), Phase 3 (`/mcp` server & Gemini AI agent), and React frontend.
+- **Phase 2 — Module 2.3 (Complete)**: Menu and dish APIs (`GET /api/restaurants/{restaurant_id}/menu`, `GET /api/dishes/{dish_id}`) with veg type, Jain-friendly, price, spice level, and allergen exclusion filters.
+- **Upcoming**: Phase 2 Modules 2.4–2.7 (cart, order preview/confirmation, order placement/tracking, full integration testing), Phase 3 (`/mcp` server & Gemini AI agent), and React frontend.
 
 ---
 
@@ -51,6 +52,29 @@
 - **Distance-based (`lat` and `lng` provided)**: Great-circle distance (`distance_km`) via the Haversine formula, `travel_minutes = max(5, round((distance_km / 25.0) * 60 + 5))`, `eta_basis = "distance_based"`.
 - **Default estimate (no coordinates)**: `distance_km = null`, `travel_minutes = 15`, `eta_basis = "default_estimate"`.
 - **Total ETA**: `eta_minutes = prep_minutes + travel_minutes`.
+
+---
+
+## Module 2.3: Menu APIs
+
+### Endpoints
+
+| Method | Path | Description |
+| :--- | :--- | :--- |
+| `GET` | `/api/restaurants/{restaurant_id}/menu` | Retrieve, filter, sort, and paginate a restaurant's menu |
+| `GET` | `/api/dishes/{dish_id}` | Retrieve dish details, allergen info, and parent restaurant status |
+
+### Query Parameters (`GET /api/restaurants/{restaurant_id}/menu`)
+
+- `q`: Case-insensitive escaped keyword search on dish `name`
+- `veg_type`: `veg`, `egg`, or `nonveg`
+- `jain_friendly`: `true` or `false`
+- `min_price` / `max_price`: Inclusive price range in rupees (`>= 0`)
+- `spice_level` or `min_spice_level` / `max_spice_level`: Spice level (`0` to `5`)
+- `exclude_allergens`: Comma-separated or repeated allergen names to exclude (e.g., `peanut,dairy`)
+- `sort_by`: `rating` (default), `price`, `spice_level`, `prep_minutes`, or `name`
+- `sort_order`: `desc` (default) or `asc`
+- `page` (`>= 1`, default `1`) & `page_size` (`1`–`100`, default `25`)
 
 ---
 
