@@ -7,6 +7,7 @@ from typing import Annotated, Any, Callable, Dict, List, Literal, Optional, Type
 from mcp.server.auth.settings import AuthSettings
 from mcp.server.fastmcp import FastMCP
 from mcp.server.fastmcp.exceptions import ToolError
+from mcp.server.streamable_http import GET_STREAM_KEY, StreamableHTTPServerTransport
 from mcp.server.transport_security import TransportSecuritySettings
 from pydantic import Field, ValidationError
 from pymongo.database import Database
@@ -68,8 +69,40 @@ def _execute_service(fn: Callable[[], _T]) -> _T:
         raise ToolError("An internal error occurred while processing the MCP tool request.") from exc
 
 
+def _install_streamable_http_cleanup_fix() -> None:
+    """Close only the standalone GET send stream during session termination.
+
+    Prevents anyio.ClosedResourceError tracebacks in mcp==1.26.0 standalone_sse_writer
+    when DELETE /mcp terminates a session whose GET SSE reader is active; closing only
+    send_stream delivers EndOfStream so standalone_sse_writer closes its reader cleanly.
+    """
+    orig_cleanup = StreamableHTTPServerTransport._clean_up_memory_streams
+    if getattr(orig_cleanup, "_twiggy_patched", False):
+        return
+
+    async def _graceful_cleanup_memory_streams(
+        self: StreamableHTTPServerTransport, request_id: Any
+    ) -> None:
+        if (
+            request_id == GET_STREAM_KEY
+            and getattr(self, "_terminated", False)
+            and request_id in self._request_streams
+        ):
+            send_stream, _recv_stream = self._request_streams.pop(request_id)
+            try:
+                await send_stream.aclose()
+            except Exception:
+                pass
+            return
+        await orig_cleanup(self, request_id)
+
+    _graceful_cleanup_memory_streams._twiggy_patched = True  # type: ignore[attr-defined]
+    StreamableHTTPServerTransport._clean_up_memory_streams = _graceful_cleanup_memory_streams  # type: ignore[method-assign]
+
+
 def create_mcp_server() -> FastMCP:
     """Construct and configure the FastMCP server with Bearer JWT auth and all 8 tools."""
+    _install_streamable_http_cleanup_fix()
     settings = get_settings()
     transport_security = TransportSecuritySettings(
         enable_dns_rebinding_protection=bool(settings.mcp_allowed_hosts),
@@ -111,9 +144,11 @@ def create_mcp_server() -> FastMCP:
         veg_only: Optional[bool] = None,
         is_open: Optional[bool] = None,
         max_eta: Annotated[Optional[int], Field(default=None, ge=1, le=300)] = None,
+        max_prep_minutes: Annotated[Optional[int], Field(default=None, ge=1, le=240)] = None,
+        max_distance_km: Annotated[Optional[float], Field(default=None, gt=0.0, le=500.0)] = None,
         lat: Annotated[Optional[float], Field(default=None, ge=-90.0, le=90.0)] = None,
         lng: Annotated[Optional[float], Field(default=None, ge=-180.0, le=180.0)] = None,
-        sort_by: Literal["rating", "price_band", "name", "eta"] = "rating",
+        sort_by: Literal["rating", "price_band", "name", "eta", "distance"] = "rating",
         sort_order: Literal["asc", "desc"] = "desc",
         page: Annotated[int, Field(default=1, ge=1)] = 1,
         page_size: Annotated[int, Field(default=10, ge=1, le=100)] = 10,
@@ -131,6 +166,8 @@ def create_mcp_server() -> FastMCP:
                 veg_only=veg_only,
                 is_open=is_open,
                 max_eta=max_eta,
+                max_prep_minutes=max_prep_minutes,
+                max_distance_km=max_distance_km,
                 user_lat=lat,
                 user_lng=lng,
                 sort_by=sort_by,
@@ -159,6 +196,7 @@ def create_mcp_server() -> FastMCP:
         spice_level: Annotated[Optional[int], Field(default=None, ge=0, le=5)] = None,
         min_spice_level: Annotated[Optional[int], Field(default=None, ge=0, le=5)] = None,
         max_spice_level: Annotated[Optional[int], Field(default=None, ge=0, le=5)] = None,
+        max_prep_minutes: Annotated[Optional[int], Field(default=None, ge=1, le=240)] = None,
         exclude_allergens: Optional[List[str]] = None,
         sort_by: Literal["rating", "price", "spice_level", "prep_minutes", "name"] = "rating",
         sort_order: Literal["asc", "desc"] = "desc",
@@ -177,6 +215,7 @@ def create_mcp_server() -> FastMCP:
                 spice_level=spice_level,
                 min_spice_level=min_spice_level,
                 max_spice_level=max_spice_level,
+                max_prep_minutes=max_prep_minutes,
                 exclude_allergens=exclude_allergens,
                 sort_by=sort_by,
                 sort_order=sort_order,
@@ -190,14 +229,17 @@ def create_mcp_server() -> FastMCP:
     @server.tool(
         name="add_to_cart",
         description=(
-            "Add a dish to the authenticated user's cart using server-side pricing "
-            "and single-restaurant cart rules."
+            "Add a dish to the authenticated user's cart using server-side pricing, "
+            "diet/allergen/budget checks, and single-restaurant rules. Set replace_quantity=True "
+            "to set an exact quantity, or replace_cart=True to swap/replace existing cart items cleanly."
         ),
     )
     def add_to_cart(
         dish_id: Annotated[str, Field(min_length=1, max_length=32)],
         quantity: Annotated[int, Field(default=1, ge=1, le=50)] = 1,
         restaurant_id: Annotated[Optional[str], Field(default=None, min_length=1, max_length=32)] = None,
+        replace_quantity: bool = False,
+        replace_cart: bool = False,
     ) -> CartResponse:
         user_id = _require_user()
         result = _execute_service(
@@ -207,6 +249,8 @@ def create_mcp_server() -> FastMCP:
                     dish_id=dish_id,
                     restaurant_id=restaurant_id,
                     quantity=quantity,
+                    replace_quantity=replace_quantity,
+                    replace_cart=replace_cart,
                 ),
                 actor_user_id=user_id,
                 db=get_mcp_db(),

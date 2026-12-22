@@ -259,9 +259,14 @@ def test_agent_auth_required_and_invalid_jwt_rejected(client, agent_db):
 def test_guardrail_unit_helpers():
     assert is_explicit_order_confirmation("Confirm my order") is True
     assert is_explicit_order_confirmation("Yes, place the order") is True
+    assert is_explicit_order_confirmation("place this order") is True
+    assert is_explicit_order_confirmation("order now") is True
     assert is_explicit_order_confirmation("looks good") is False
     assert is_explicit_order_confirmation("sounds good") is False
     assert is_explicit_order_confirmation("ok") is False
+    assert is_explicit_order_confirmation("okay") is False
+    assert is_explicit_order_confirmation("nice") is False
+    assert is_explicit_order_confirmation("thanks") is False
     assert is_explicit_order_confirmation("Wait, don't place order yet") is False
 
     cleaned = sanitize_untrusted_text(
@@ -857,3 +862,46 @@ def test_agent_clarification_detected_after_readonly_browse_without_question_mar
     assert resp.status_code == 200
     assert resp.json()["clarification_requested"] is True
     assert resp.json()["requires_confirmation"] is False
+
+
+def test_agent_place_this_order_places_directly_even_if_model_retries_preview(
+    client, agent_db, monkeypatch
+):
+    """After preview, 'place this order' or 'order now' places <= Rs 2,000 order directly without looping."""
+    _, token = _register_user(client, "directorder@example.com", diet="veg", city="Bengaluru", budget=500)
+    headers = {"Authorization": f"Bearer {token}"}
+
+    # Turn 1: Add item & preview (< Rs 2,000)
+    _configure_fake_gemini(
+        monkeypatch,
+        [
+            _FakeResponse(function_calls=[_FakeFunctionCall("add_to_cart", {"dish_id": "D0001", "quantity": 1})]),
+            _FakeResponse(function_calls=[_FakeFunctionCall("preview_order", {})]),
+            _FakeResponse(text="### Order Preview\n**Masala Dosa** x 1 — **₹210.00**. Say `place this order` to order."),
+        ],
+    )
+    t1 = client.post("/api/agent/chat", headers=headers, json={"message": "Add Masala Dosa and preview my order"})
+    assert t1.status_code == 200
+    t1_body = t1.json()
+    assert t1_body["requires_confirmation"] is True
+    conf_id = t1_body["pending_confirmation_id"]
+    session_id = t1_body["session_id"]
+
+    # Turn 2: Even if model initially tries redundant preview_order on "place this order", orchestrator
+    # reuses active preview_confirmation so place_order executes directly in the same turn.
+    _configure_fake_gemini(
+        monkeypatch,
+        [
+            _FakeResponse(function_calls=[_FakeFunctionCall("preview_order", {})]),
+            _FakeResponse(function_calls=[_FakeFunctionCall("place_order", {"confirmation_id": conf_id, "explicit_confirmed": True})]),
+            _FakeResponse(text="Order placed successfully!"),
+        ],
+    )
+    t2 = client.post("/api/agent/chat", headers=headers, json={"session_id": session_id, "message": "place this order"})
+    assert t2.status_code == 200
+    t2_body = t2.json()
+    assert t2_body["requires_confirmation"] is False
+    assert t2_body["pending_confirmation_id"] is None
+    assert t2_body["tools_called"][-1]["tool_name"] == "place_order"
+    assert t2_body["tools_called"][-1]["succeeded"] is True
+    assert len(list(agent_db["orders"].find({}))) == 1

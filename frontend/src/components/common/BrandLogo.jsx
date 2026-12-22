@@ -8,10 +8,10 @@ export function BrandLogo({ compact = false }) {
           width: compact ? 36 : 42,
           height: compact ? 36 : 42,
           borderRadius: 14,
-          background: "linear-gradient(135deg, #7c3aed 0%, #ec4899 60%, #f97316 100%)",
+          background: "linear-gradient(135deg, #694ba8 0%, #c85a8f 60%, #d97706 100%)",
           display: "grid",
           placeItems: "center",
-          boxShadow: "0 6px 20px rgba(124, 58, 237, 0.45)",
+          boxShadow: "var(--tg-shadow-glow-purple)",
           flexShrink: 0,
         }}
       >
@@ -36,18 +36,11 @@ export function BrandLogo({ compact = false }) {
       </div>
       <div className="lh-1">
         <span
-          className="tg-display-font fw-bold"
-          style={{ fontSize: compact ? "1.05rem" : "1.25rem", color: "#fff" }}
+          className="tg-display-font fw-bold tg-brand-title"
+          style={{ fontSize: compact ? "1.05rem" : "1.25rem" }}
         >
           Twiggy{" "}
-          <span
-            style={{
-              background: "linear-gradient(120deg, #fbbf24, #f97316, #f472b6)",
-              WebkitBackgroundClip: "text",
-              backgroundClip: "text",
-              color: "transparent",
-            }}
-          >
+          <span className="tg-brand-accent">
             Genie
           </span>
         </span>

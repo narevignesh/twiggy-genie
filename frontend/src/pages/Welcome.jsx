@@ -3,8 +3,10 @@ import { motion } from "framer-motion";
 import {
   ArrowRight,
   Bot,
+  Moon,
   ShieldCheck,
   Sparkles,
+  Sun,
   Truck,
   UtensilsCrossed,
 } from "lucide-react";
@@ -16,23 +18,23 @@ import { useApp } from "../context/AppContext";
 const HIGHLIGHTS = [
   {
     icon: Bot,
-    title: "AI-Powered Ordering Buddy",
-    desc: "Natural-language cravings translated safely via native Gemini function calling.",
+    title: "Your AI Food Assistant",
+    desc: "Tell Genie your cravings, budget, or spice preference and build your cart naturally.",
   },
   {
     icon: ShieldCheck,
     title: "Smart Dietary Guardrails",
-    desc: "Enforces Veg, Jain, allergen exclusions, budget caps & explicit > ₹2,000 confirmation.",
+    desc: "Respects Veg, Jain & allergy preferences, budget caps, and explicit > ₹2,000 confirmation.",
   },
   {
     icon: Truck,
-    title: "MCP Tool Architecture",
-    desc: "Backed by 8 verified Streamable HTTP MCP tools and live ETA calculations.",
+    title: "Fast Discovery & Live ETA",
+    desc: "Explore 120 curated restaurants across 6 cities with real preparation & delivery estimates.",
   },
 ];
 
 export default function Welcome() {
-  const { isAuthenticated, user } = useApp();
+  const { isAuthenticated, user, theme, toggleTheme } = useApp();
 
   return (
     <div className="tg-app-shell">
@@ -46,6 +48,15 @@ export default function Welcome() {
         <div className="tg-container tg-navbar-inner">
           <BrandLogo />
           <div className="d-flex align-items-center gap-2">
+            <button
+              type="button"
+              className="tg-icon-btn"
+              onClick={toggleTheme}
+              aria-label={theme === "dark" ? "Switch to light mode" : "Switch to dark mode"}
+              title={theme === "dark" ? "Light mode" : "Dark mode"}
+            >
+              {theme === "dark" ? <Sun size={17} /> : <Moon size={17} />}
+            </button>
             {isAuthenticated ? (
               <>
                 <span className="small tg-text-lavender d-none d-sm-inline">
@@ -85,22 +96,22 @@ export default function Welcome() {
                   </span>
 
                   <h1 className="display-4 fw-bold lh-sm mb-3">
-                    <span className="tg-text-gradient">Crave it. Ask it.</span>{" "}
-                    <span className="text-white">Get it!</span>
+                    <span className="tg-text-gradient">Your Cravings.</span>{" "}
+                    <span className="text-white">Your AI Food Genie.</span>
                   </h1>
 
                   <p className="lead tg-text-secondary mb-4" style={{ maxWidth: 560 }}>
-                    Discover 120 restaurants and 3,000 dishes across 6 Indian cities, filter
-                    effortlessly for Veg, Jain & allergy-safe meals, and preview every rupee before you order.
+                    Discover restaurants, explore delicious dishes, and order your favorite meals
+                    with the help of your AI food assistant.
                   </p>
 
                   <div className="d-flex flex-wrap gap-3 align-items-center">
                     <Link
                       to={isAuthenticated ? "/home" : "/login"}
-                      className="tg-btn tg-btn--warm tg-anim-glow"
+                      className="tg-btn tg-btn--warm"
                     >
                       <UtensilsCrossed size={18} />
-                      <span>{isAuthenticated ? "Explore Restaurants" : "Sign In to Order"}</span>
+                      <span>Explore Restaurants</span>
                       <ArrowRight size={18} />
                     </Link>
 
@@ -109,7 +120,7 @@ export default function Welcome() {
                       className="tg-btn tg-btn--primary"
                     >
                       <Bot size={18} />
-                      <span>{isAuthenticated ? "Open AI Genie Chat" : "Create Account"}</span>
+                      <span>Chat with Genie</span>
                     </Link>
                   </div>
                 </motion.div>
@@ -132,7 +143,7 @@ export default function Welcome() {
                   <div className="text-start pe-2">
                     <div className="small fw-bold text-white">120 Kitchens · 6 Cities</div>
                     <div className="small tg-text-lavender" style={{ fontSize: "0.75rem" }}>
-                      Live Atlas Dataset
+                      Curated Fresh Menus
                     </div>
                   </div>
                 </motion.div>

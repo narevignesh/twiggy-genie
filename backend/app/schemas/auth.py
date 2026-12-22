@@ -6,7 +6,11 @@ from typing import List, Optional
 
 from pydantic import BaseModel, Field, field_validator
 
-from app.schemas.profile import DietType, _clean_optional_text, normalize_allergens
+from app.schemas.profile import (
+    NormalizedDietType,
+    _clean_optional_text,
+    normalize_allergens,
+)
 
 _EMAIL_PATTERN = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
 
@@ -26,7 +30,7 @@ class UserRegisterRequest(BaseModel):
     password: str = Field(..., min_length=8, max_length=128)
     city: Optional[str] = Field(default=None, max_length=100)
     delivery_address: Optional[str] = Field(default=None, max_length=300)
-    diet: DietType = "veg"
+    diet: NormalizedDietType = "veg"
     allergens: List[str] = Field(default_factory=list)
     budget: Optional[float] = Field(default=None, gt=0)
 
@@ -82,7 +86,7 @@ class TokenResponse(BaseModel):
 class EvalTokenRequest(BaseModel):
     """Request payload for creating an isolated evaluation user and MCP bearer token."""
 
-    diet: DietType = "veg"
+    diet: NormalizedDietType = "veg"
     allergens: List[str] = Field(default_factory=list)
     budget: Optional[float] = Field(default=None, gt=0)
     city: Optional[str] = Field(default=None, max_length=100)

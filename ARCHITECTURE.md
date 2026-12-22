@@ -92,8 +92,8 @@ sequenceDiagram
   - `eval.py`: `/api/eval/token`
   - `profile.py`: `/api/profile` (`GET`, `PUT`, `PATCH`)
   - `memory.py`: `/api/memory` (`GET`, `PATCH`, `DELETE`)
-  - `restaurants.py`: `/api/restaurants` (incl. `max_eta`), `/api/restaurants/{restaurant_id}`, `/api/restaurants/{restaurant_id}/availability`
-  - `menu.py`: `/api/restaurants/{restaurant_id}/menu`, `/api/dishes/{dish_id}`
+  - `restaurants.py`: `/api/restaurants` (incl. `max_eta`, `max_prep_minutes`, `max_distance_km`, `sort_by="distance"`), `/api/restaurants/{restaurant_id}`, `/api/restaurants/{restaurant_id}/availability`
+  - `menu.py`: `/api/restaurants/{restaurant_id}/menu` (incl. `max_prep_minutes`), `/api/dishes/{dish_id}`
   - `cart.py`: `/api/cart`, `/api/cart/items`, `/api/cart/items/{dish_id}`
   - `orders.py`: `/api/orders/preview`, `/api/orders`, `/api/orders/{order_id}`, `/api/orders/{order_id}/tracking`, `/api/orders/{order_id}/stream` (SSE), `/api/orders/{order_id}/status`, `/api/orders/{order_id}/cancel`
   - `agent.py`: `/api/agent/chat`, `/api/agent/chat/stream` (SSE), `/api/agent/sessions`, `/api/agent/sessions/{session_id}`
@@ -109,9 +109,9 @@ sequenceDiagram
 
 ### 3. Shared Services Layer (`backend/app/services/`)
 Both REST handlers (`backend/app/api/`) and MCP tools (`backend/app/mcp/server.py`) delegate exclusively to shared service modules (`auth_service.py`, `profile_service.py`, `restaurant_service.py`, `menu_service.py`, `cart_service.py`, `order_service.py`, `agent_session_service.py`):
-- **Restaurants (`restaurant_service.py`):** Regex-escaped keyword search, multi-filter discovery, veg/Jain counts from `dishes`, average dish `prep_minutes` (default `20`), and Haversine ETA (`travel_minutes = max(5, round((distance_km / 25.0) * 60 + 5))` when coordinates provided; `15` min `default_estimate` otherwise).
-- **Menus (`menu_service.py`):** Dish lookup, parent restaurant status, veg/Jain/price/spice/allergen-exclusion filtering.
-- **Carts (`cart_service.py`):** One cart per user, single open restaurant enforcement (`409` on cross-restaurant add), add/update-time dietary and allergen guardrail enforcement (`validate_dish_diet_and_allergens`, `422`), live dish prices via `Decimal` (`ROUND_HALF_UP`), configurable delivery fee (`DELIVERY_FEE_INR=30.0`, free above `FREE_DELIVERY_THRESHOLD_INR=500.0`), and optimistic locking via `version` increment.
+- **Restaurants (`restaurant_service.py`):** Regex-escaped keyword search, multi-filter discovery (`max_eta`, `max_prep_minutes`, `max_distance_km`, `sort_by="distance"`), veg/Jain counts from `dishes`, average dish `prep_minutes` (default `20`), and Haversine ETA (`travel_minutes = max(5, round((distance_km / 25.0) * 60 + 5))` when coordinates provided; `15` min `default_estimate` otherwise).
+- **Menus (`menu_service.py`):** Dish lookup, parent restaurant status, veg/Jain/price/prep-time (`max_prep_minutes`)/spice/allergen-exclusion filtering.
+- **Carts (`cart_service.py`):** One cart per user, single open restaurant enforcement (`409` on cross-restaurant add unless `replace_cart=True`), quantity replacement (`replace_quantity=True`), add/update-time dietary (`veg`, `egg`/`eggetarian`, `jain`), allergen, and budget guardrail enforcement (`validate_dish_diet_and_allergens` + budget check, `422`), live dish prices via `Decimal` (`ROUND_HALF_UP`), configurable delivery fee (`DELIVERY_FEE_INR=30.0`, free above `FREE_DELIVERY_THRESHOLD_INR=500.0`), and optimistic locking via `version` increment.
 - **Orders (`order_service.py`):**
   - Preview validates open restaurant, available dishes, diet (`veg`, `egg`, `nonveg`, `jain`), conservative allergen checks (missing `allergens` blocks restricted users), configured budget, SHA-256 `snapshot_hash`, and `10`-minute expiring single-use `confirmation_id`.
   - Placement requires valid unexpired confirmation (`explicit_confirmed=True` if `grand_total > 2000.00`), atomically transitions `status` from `pending` to `used` via `find_one_and_update`, inserts an immutable `orders` snapshot + initial `order_status_history` event, and clears the cart only if `id`, `user_id`, and `version` match.
@@ -132,7 +132,7 @@ Both REST handlers (`backend/app/api/`) and MCP tools (`backend/app/mcp/server.p
 
 ## Data Models, Collections & Database Indexes
 
-MongoDB Atlas database `twiggy_genie` contains **9 collections** (8 seeded/prepared in Phase 1 + `agent_sessions` added in Module 2.9):
+MongoDB Atlas database `twiggy_genie` contains **10 collections** (`users`, `user_profiles`, `restaurants`, `dishes`, `carts`, `order_confirmations`, `orders`, `order_status_history`, `agent_sessions`, `agent_memories`):
 
 | Collection | Key Fields & Relationships | Indexes Enforced |
 | :--- | :--- | :--- |
@@ -174,4 +174,4 @@ MongoDB Atlas database `twiggy_genie` contains **9 collections** (8 seeded/prepa
 - **Planned Deployment Topology (Not Yet Deployed):**
   - **Backend (`backend/`):** Single **Render Web Service** running `uvicorn app.main:app --app-dir backend --host 0.0.0.0 --port $PORT`.
   - **Database:** **MongoDB Atlas** (`twiggy_genie` cluster).
-  - **Frontend (`frontend/`):** Future **React** single-page application deployed separately on **Vercel**.
+  - **Frontend (`frontend/`):** React single-page application ready to be deployed separately on **Vercel**.

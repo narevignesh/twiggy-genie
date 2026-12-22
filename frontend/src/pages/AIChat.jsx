@@ -16,7 +16,7 @@ import {
 import { motion } from "framer-motion";
 import { MainLayout } from "../layouts/MainLayout";
 import { GenieMascot } from "../components/common/BrandLogo";
-import { GlassCard } from "../components/common/UIComponents";
+import { GlassCard, SafeMarkdown } from "../components/common/UIComponents";
 import { AI_PROMPT_SUGGESTIONS } from "../assets/dishVisuals";
 import {
   deleteAgentSession,
@@ -29,6 +29,33 @@ import { normalizeApiError } from "../services/api";
 import { useApp } from "../context/AppContext";
 
 const CART_MUTATION_TOOLS = new Set(["add_to_cart", "place_order", "cancel_order"]);
+
+const FRIENDLY_TOOL_LABELS = {
+  search_restaurants: "Finding restaurants",
+  get_menu: "Browsing the menu",
+  add_to_cart: "Updating your cart",
+  view_cart: "Checked your cart",
+  preview_order: "Preparing your order preview",
+  place_order: "Placing your order",
+  track_order: "Checking order status",
+  cancel_order: "Cancelling order",
+};
+
+const ACTIVE_CART_SUGGESTIONS = [
+  "Preview my order",
+  "Place this order",
+  "View my cart",
+  "Find vegetarian restaurants in Bengaluru",
+];
+
+const EMPTY_CART_SUGGESTIONS = [
+  ...AI_PROMPT_SUGGESTIONS.filter((p) => p !== "Preview my order"),
+  "Recommend a veg dish under ₹400 in Bengaluru",
+];
+
+function getFriendlyToolLabel(toolName) {
+  return FRIENDLY_TOOL_LABELS[toolName] || "Working on your request";
+}
 
 export default function AIChat() {
   const { cart, refreshCart, showToast } = useApp();
@@ -44,7 +71,6 @@ export default function AIChat() {
   const [activeOrder, setActiveOrder] = useState(null);
   const [errorBanner, setErrorBanner] = useState(null);
   const [pendingConfirmationId, setPendingConfirmationId] = useState(null);
-  const [modelName, setModelName] = useState("gemini-3.5-flash-lite");
 
   const loadSessionsList = useCallback(async () => {
     try {
@@ -148,7 +174,7 @@ export default function AIChat() {
     setMessages((prev) => [...prev, optimisticUserMsg]);
     setInput("");
     setSending(true);
-    setStreamStatus("Connecting to Gemini + MCP...");
+    setStreamStatus("Connecting to your AI Food Assistant...");
     setLiveReply("");
     setLiveTools([]);
 
@@ -163,13 +189,13 @@ export default function AIChat() {
         (eventName, payload) => {
           if (eventName === "status") {
             if (payload?.phase === "connecting_mcp") {
-              setStreamStatus("Connecting to MCP tool server...");
+              setStreamStatus("Preparing your assistant...");
             } else if (payload?.phase === "thinking") {
-              setStreamStatus("Genie is reasoning & planning tool steps...");
+              setStreamStatus("Finding the best options for you...");
             }
           } else if (eventName === "tool_start") {
             const tName = payload?.tool_name || "tool";
-            setStreamStatus(`Running MCP tool: ${tName}...`);
+            setStreamStatus(`${getFriendlyToolLabel(tName)}...`);
             setLiveTools((prev) => [
               ...prev,
               {
@@ -198,7 +224,7 @@ export default function AIChat() {
               refreshCart().catch(() => {});
             }
           } else if (eventName === "delta") {
-            setStreamStatus("Streaming response...");
+            setStreamStatus("Genie is replying...");
             setLiveReply((prev) => prev + (payload?.text || ""));
           } else if (eventName === "done") {
             completedResponse = payload;
@@ -210,7 +236,6 @@ export default function AIChat() {
 
       if (completedResponse) {
         setActiveSessionId(completedResponse.session_id);
-        setModelName(completedResponse.model || modelName);
         setPendingConfirmationId(completedResponse.pending_confirmation_id || null);
 
         const assistantEntry = {
@@ -221,15 +246,19 @@ export default function AIChat() {
           created_at: completedResponse.created_at,
         };
         setMessages((prev) => [...prev, assistantEntry]);
+        setSending(false);
+        setStreamStatus("");
+        setLiveReply("");
+        setLiveTools([]);
 
         const mutated = (completedResponse.tools_called || []).some(
           (t) => t.succeeded && CART_MUTATION_TOOLS.has(t.tool_name)
         );
         if (mutated) {
-          await refreshCart();
-          await refreshLatestActiveOrder();
+          refreshCart().catch(() => {});
+          refreshLatestActiveOrder().catch(() => {});
         }
-        await loadSessionsList();
+        loadSessionsList().catch(() => {});
       }
     } catch (err) {
       const normalized = normalizeApiError(err);
@@ -253,7 +282,7 @@ export default function AIChat() {
             <div>
               <div className="d-flex justify-content-between align-items-center mb-2">
                 <span className="tg-status-pill tg-status-pill--open">
-                  ● Gemini + MCP Live
+                  ● AI Assistant Online
                 </span>
                 <button
                   type="button"
@@ -269,22 +298,22 @@ export default function AIChat() {
 
               <h1 className="h4 fw-bold text-white mt-2 mb-1">Twiggy Genie Chat</h1>
               <p className="small tg-text-secondary mb-3">
-                Model: <span className="tg-mono tg-text-lavender">{modelName}</span> · 8 MCP tools
+                Your AI Food Assistant
               </p>
 
               {sessions.length > 0 && (
                 <div className="text-start mb-3">
-                  <div className="small fw-bold tg-text-lavender mb-2">Your Sessions</div>
+                  <div className="small fw-bold tg-text-lavender mb-2">Your Chats</div>
                   <div className="d-flex flex-column gap-1" style={{ maxHeight: 150, overflowY: "auto" }}>
-                    {sessions.slice(0, 6).map((sess) => (
+                    {sessions.slice(0, 6).map((sess, idx) => (
                       <div
                         key={sess.session_id}
                         className="d-flex align-items-center justify-content-between gap-2 px-2 py-1 rounded-3"
                         style={{
                           background:
                             sess.session_id === activeSessionId
-                              ? "rgba(124, 58, 237, 0.32)"
-                              : "rgba(255,255,255,0.04)",
+                              ? "rgba(124, 92, 191, 0.24)"
+                              : "var(--tg-bg-glass-soft)",
                         }}
                       >
                         <button
@@ -292,13 +321,13 @@ export default function AIChat() {
                           className="btn btn-sm text-start text-white p-0 border-0 flex-grow-1 text-truncate"
                           onClick={() => openSession(sess.session_id)}
                         >
-                          <span className="tg-mono small">{sess.session_id}</span>{" "}
+                          <span className="small fw-medium">Conversation {idx + 1}</span>{" "}
                           <span className="tg-text-muted small">({sess.message_count})</span>
                         </button>
                         <button
                           type="button"
                           className="btn btn-sm p-0 border-0 text-secondary"
-                          aria-label={`Delete session ${sess.session_id}`}
+                          aria-label={`Delete conversation ${idx + 1}`}
                           onClick={() => handleDeleteSession(sess.session_id)}
                         >
                           <Trash2 size={13} />
@@ -344,7 +373,7 @@ export default function AIChat() {
                   </div>
                 </>
               ) : (
-                <div className="tg-text-muted">Items Genie adds via MCP appear here automatically.</div>
+                <div className="tg-text-muted">Items Genie adds to your cart appear here automatically.</div>
               )}
             </div>
 
@@ -388,9 +417,9 @@ export default function AIChat() {
           <GlassCard className="p-3 p-md-4 d-flex flex-column" style={{ minHeight: 560 }}>
             <div className="d-flex justify-content-between align-items-center pb-3 mb-3 border-bottom border-secondary border-opacity-25 flex-wrap gap-2">
               <div>
-                <div className="fw-bold text-white">AI Ordering Assistant</div>
+                <div className="fw-bold text-white">Your AI Food Assistant</div>
                 <div className="small tg-text-muted">
-                  {activeSessionId ? `Session: ${activeSessionId}` : "New conversation"}
+                  {activeSessionId ? "Active conversation" : "New conversation"}
                 </div>
               </div>
               <div className="d-flex gap-2">
@@ -405,16 +434,10 @@ export default function AIChat() {
 
             {pendingConfirmationId && (
               <div
-                className="p-3 rounded-3 mb-3 d-flex align-items-center justify-content-between flex-wrap gap-2 small"
-                style={{
-                  background: "rgba(16, 185, 129, 0.14)",
-                  border: "1px solid rgba(16, 185, 129, 0.38)",
-                  color: "#a7f3d0",
-                }}
+                className="p-3 rounded-3 mb-3 d-flex align-items-center justify-content-between flex-wrap gap-2 small tg-banner-confirm"
               >
                 <span>
-                  Preview ready (<span className="tg-mono">{pendingConfirmationId}</span>). Explicit
-                  confirmation required to place this order.
+                  Your order preview is ready. Say &ldquo;place this order&rdquo; or click Confirm Order to proceed.
                 </span>
                 <button
                   type="button"
@@ -469,20 +492,15 @@ export default function AIChat() {
                     className={`d-flex flex-column ${isUser ? "align-items-end" : "align-items-start"}`}
                   >
                     <div
-                      className="p-3"
+                      className={`p-3 ${isUser ? "tg-user-bubble" : "tg-assistant-bubble"}`}
                       style={{
                         maxWidth: "85%",
                         borderRadius: 18,
-                        background: isUser
-                          ? "linear-gradient(135deg, #7c3aed, #ec4899)"
-                          : "rgba(255, 255, 255, 0.06)",
-                        border: isUser ? "none" : "1px solid rgba(167, 139, 250, 0.25)",
-                        color: "#f8f7ff",
                         fontSize: "0.92rem",
-                        whiteSpace: "pre-wrap",
+                        whiteSpace: isUser ? "pre-wrap" : "normal",
                       }}
                     >
-                      {msg.content}
+                      {isUser ? msg.content : <SafeMarkdown content={msg.content} />}
                     </div>
 
                     {!isUser && msg.tools_called?.length > 0 && (
@@ -497,8 +515,8 @@ export default function AIChat() {
                                   ? "tg-status-pill--open"
                                   : "tg-status-pill--closed"
                             }`}
-                            style={{ fontSize: "0.7rem" }}
-                            title={tool.error_message || "Succeeded"}
+                            style={{ fontSize: "0.72rem" }}
+                            title={tool.error_message || getFriendlyToolLabel(tool.tool_name)}
                           >
                             {tool.blocked_by_guardrail ? (
                               <ShieldAlert size={11} />
@@ -507,7 +525,7 @@ export default function AIChat() {
                             ) : (
                               <Wrench size={11} />
                             )}
-                            <span className="tg-mono">{tool.tool_name}</span>
+                            <span>{getFriendlyToolLabel(tool.tool_name)}</span>
                           </span>
                         ))}
                       </div>
@@ -519,24 +537,20 @@ export default function AIChat() {
               {sending && (
                 <div className="d-flex flex-column align-items-start gap-2">
                   <div
-                    className="p-3"
+                    className="p-3 tg-assistant-bubble"
                     style={{
                       maxWidth: "85%",
                       borderRadius: 18,
-                      background: "rgba(255,255,255,0.06)",
-                      border: "1px solid rgba(167,139,250,0.28)",
-                      color: "#f8f7ff",
                       fontSize: "0.92rem",
-                      whiteSpace: "pre-wrap",
                     }}
                   >
                     {liveReply ? (
-                      liveReply
+                      <SafeMarkdown content={liveReply} />
                     ) : (
                       <div className="d-inline-flex align-items-center gap-2">
                         <Loader2 size={14} className="spin" />
                         <span className="small tg-text-lavender">
-                          {streamStatus || "Genie is calling MCP tools"}
+                          {streamStatus || "Working on your request"}
                         </span>
                         <span className="tg-typing-dots" aria-label="Typing indicator">
                           <span />
@@ -560,7 +574,7 @@ export default function AIChat() {
                                   ? "tg-status-pill--open"
                                   : "tg-status-pill--closed"
                           }`}
-                          style={{ fontSize: "0.7rem" }}
+                          style={{ fontSize: "0.72rem" }}
                         >
                           {tool.pending ? (
                             <Loader2 size={11} />
@@ -571,7 +585,7 @@ export default function AIChat() {
                           ) : (
                             <Wrench size={11} />
                           )}
-                          <span className="tg-mono">{tool.tool_name}</span>
+                          <span>{getFriendlyToolLabel(tool.tool_name)}</span>
                         </span>
                       ))}
                     </div>
@@ -581,7 +595,7 @@ export default function AIChat() {
             </div>
 
             <div className="d-flex flex-wrap gap-2 mb-3">
-              {AI_PROMPT_SUGGESTIONS.map((prompt) => (
+              {(cart?.items?.length > 0 ? ACTIVE_CART_SUGGESTIONS : EMPTY_CART_SUGGESTIONS).map((prompt) => (
                 <button
                   key={prompt}
                   type="button"

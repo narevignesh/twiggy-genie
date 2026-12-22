@@ -432,41 +432,48 @@ def add_item_to_cart(
         ]
         current_rest_id = cart_doc.get("restaurant_id")
 
-        if (
-            existing_items
-            and current_rest_id is not None
-            and current_rest_id != rest_doc["id"]
-        ):
-            existing_rest = target_db["restaurants"].find_one(
-                {"id": current_rest_id}, {"_id": 0, "name": 1}
-            )
-            existing_name = (
-                existing_rest["name"] if existing_rest else current_rest_id
-            )
-            raise ConflictError(
-                f"Your cart already contains items from '{existing_name}' ({current_rest_id}). "
-                "Please clear your current cart before switching restaurants."
-            )
+        if payload.replace_cart:
+            existing_items = [{"dish_id": dish_doc["id"], "quantity": payload.quantity}]
+        else:
+            if (
+                existing_items
+                and current_rest_id is not None
+                and current_rest_id != rest_doc["id"]
+            ):
+                existing_rest = target_db["restaurants"].find_one(
+                    {"id": current_rest_id}, {"_id": 0, "name": 1}
+                )
+                existing_name = (
+                    existing_rest["name"] if existing_rest else current_rest_id
+                )
+                raise ConflictError(
+                    f"Your cart already contains items from '{existing_name}' ({current_rest_id}). "
+                    "Please clear your current cart before switching restaurants."
+                )
 
-        updated = False
-        for item in existing_items:
-            if item["dish_id"] == dish_doc["id"]:
-                new_qty = int(item["quantity"]) + payload.quantity
-                if new_qty > max_qty:
-                    raise ValidationServiceError(
-                        f"Total quantity for '{dish_doc['name']}' cannot exceed {max_qty}."
+            updated = False
+            for item in existing_items:
+                if item["dish_id"] == dish_doc["id"]:
+                    new_qty = (
+                        payload.quantity
+                        if payload.replace_quantity
+                        else int(item["quantity"]) + payload.quantity
                     )
-                item["quantity"] = new_qty
-                updated = True
-                break
+                    if new_qty > max_qty:
+                        raise ValidationServiceError(
+                            f"Total quantity for '{dish_doc['name']}' cannot exceed {max_qty}."
+                        )
+                    item["quantity"] = new_qty
+                    updated = True
+                    break
 
-        if not updated:
-            existing_items.append(
-                {
-                    "dish_id": dish_doc["id"],
-                    "quantity": payload.quantity,
-                }
-            )
+            if not updated:
+                existing_items.append(
+                    {
+                        "dish_id": dish_doc["id"],
+                        "quantity": payload.quantity,
+                    }
+                )
 
         validate_projected_cart_budget(target_db, user_id, existing_items)
 

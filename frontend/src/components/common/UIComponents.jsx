@@ -1,5 +1,128 @@
+import { Fragment } from "react";
 import { motion } from "framer-motion";
 import { X, CheckCircle2, AlertTriangle, Info } from "lucide-react";
+
+function renderInlineMarkdown(text) {
+  if (!text) return null;
+  const nodes = [];
+  const tokenRegex = /(\*\*[^*\n]+\*\*|__[^_\n]+__|`[^`\n]+`|\*[^*\n]+\*|_[^_\n]+_)/g;
+  let lastIndex = 0;
+  let match;
+  let key = 0;
+
+  while ((match = tokenRegex.exec(text)) !== null) {
+    if (match.index > lastIndex) {
+      nodes.push(<Fragment key={`t-${key++}`}>{text.slice(lastIndex, match.index)}</Fragment>);
+    }
+    const token = match[0];
+    if ((token.startsWith("**") && token.endsWith("**")) || (token.startsWith("__") && token.endsWith("__"))) {
+      nodes.push(<strong key={`b-${key++}`}>{token.slice(2, -2)}</strong>);
+    } else if (token.startsWith("`") && token.endsWith("`")) {
+      nodes.push(
+        <code key={`c-${key++}`} className="tg-md-code">
+          {token.slice(1, -1)}
+        </code>
+      );
+    } else {
+      nodes.push(<em key={`i-${key++}`}>{token.slice(1, -1)}</em>);
+    }
+    lastIndex = match.index + token.length;
+  }
+
+  if (lastIndex < text.length) {
+    nodes.push(<Fragment key={`t-${key++}`}>{text.slice(lastIndex)}</Fragment>);
+  }
+  return nodes;
+}
+
+export function SafeMarkdown({ content }) {
+  const source = typeof content === "string" ? content.replace(/\r\n/g, "\n") : "";
+  if (!source.trim()) return null;
+
+  const lines = source.split("\n");
+  const blocks = [];
+  let i = 0;
+
+  while (i < lines.length) {
+    const line = lines[i];
+    const trimmed = line.trim();
+
+    if (!trimmed) {
+      i += 1;
+      continue;
+    }
+
+    const headingMatch = trimmed.match(/^(#{1,4})\s+(.+)$/);
+    if (headingMatch) {
+      const level = headingMatch[1].length;
+      const Tag = level === 1 ? "h3" : level === 2 ? "h4" : level === 3 ? "h5" : "h6";
+      blocks.push(
+        <Tag key={`h-${blocks.length}`} className="tg-md-heading">
+          {renderInlineMarkdown(headingMatch[2])}
+        </Tag>
+      );
+      i += 1;
+      continue;
+    }
+
+    if (/^[-*+]\s+/.test(trimmed)) {
+      const items = [];
+      while (i < lines.length && /^[-*+]\s+/.test(lines[i].trim())) {
+        items.push(lines[i].trim().replace(/^[-*+]\s+/, ""));
+        i += 1;
+      }
+      blocks.push(
+        <ul key={`ul-${blocks.length}`} className="tg-md-list">
+          {items.map((item, idx) => (
+            <li key={idx}>{renderInlineMarkdown(item)}</li>
+          ))}
+        </ul>
+      );
+      continue;
+    }
+
+    if (/^\d+\.\s+/.test(trimmed)) {
+      const items = [];
+      while (i < lines.length && /^\d+\.\s+/.test(lines[i].trim())) {
+        items.push(lines[i].trim().replace(/^\d+\.\s+/, ""));
+        i += 1;
+      }
+      blocks.push(
+        <ol key={`ol-${blocks.length}`} className="tg-md-list tg-md-list--ordered">
+          {items.map((item, idx) => (
+            <li key={idx}>{renderInlineMarkdown(item)}</li>
+          ))}
+        </ol>
+      );
+      continue;
+    }
+
+    const paraLines = [];
+    while (
+      i < lines.length &&
+      lines[i].trim() !== "" &&
+      !/^(#{1,4})\s+/.test(lines[i].trim()) &&
+      !/^[-*+]\s+/.test(lines[i].trim()) &&
+      !/^\d+\.\s+/.test(lines[i].trim())
+    ) {
+      paraLines.push(lines[i].trim());
+      i += 1;
+    }
+
+    blocks.push(
+      <p key={`p-${blocks.length}`} className="tg-md-paragraph">
+        {paraLines.map((pLine, idx) => (
+          <Fragment key={idx}>
+            {idx > 0 && <br />}
+            {renderInlineMarkdown(pLine)}
+          </Fragment>
+        ))}
+      </p>
+    );
+  }
+
+  return <div className="tg-markdown">{blocks}</div>;
+}
 
 export function GlassCard({
   children,

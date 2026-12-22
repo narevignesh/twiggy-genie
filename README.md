@@ -23,17 +23,17 @@
 | Phase / Module | Status | Scope Implemented |
 | :--- | :--- | :--- |
 | **Phase 1** | Complete | Repo scaffolding, `.venv`, MongoDB Atlas setup (`twiggy_genie`), path-safe ZIP import (`120` restaurants, `3,000` dishes), DB verification, health routes |
-| **Module 2.1** | Complete | User registration, login, bcrypt hashing, HS256 JWT (`mcp:tools`), user-scoped profiles (`diet`, `allergens`, `budget`, `city`, `delivery_address`) |
-| **Module 2.2** | Complete | Restaurant search, multi-filter discovery, availability checks, and Haversine/default ETA calculation |
-| **Module 2.3** | Complete | Restaurant menu filtering (veg, Jain, price, spice, allergen exclusions) and dish details |
-| **Module 2.4** | Complete | User-scoped carts, single-restaurant enforcement, server-side Decimal pricing, configurable delivery fee, optimistic `version` locking |
+| **Module 2.1** | Complete | User registration, login, bcrypt hashing, HS256 JWT (`mcp:tools`), user-scoped profiles (`diet` incl. `veg`/`egg`/`eggetarian`/`nonveg`/`jain`, `allergens`, `budget`, `city`, `delivery_address`) |
+| **Module 2.2** | Complete | Restaurant search, multi-filter discovery (`max_eta`, `max_prep_minutes`, `max_distance_km`, `sort_by="distance"`), availability checks, and Haversine/default ETA calculation |
+| **Module 2.3** | Complete | Restaurant menu filtering (`veg_type`, Jain, price, spice, `max_prep_minutes`, allergen exclusions) and dish details |
+| **Module 2.4** | Complete | User-scoped carts, single-restaurant enforcement, `replace_quantity`/`replace_cart` swaps, server-side Decimal pricing, delivery fee, optimistic `version` locking, and immediate diet/allergen/budget checks |
 | **Module 2.5** | Complete | Order preview, diet/Jain/allergen/budget guardrails, SHA-256 snapshot hash, expiring single-use `confirmation_id` (`> ₹2,000` gate) |
 | **Module 2.6** | Complete | Atomic order placement, conditional cart clearing, simulated status lifecycle (`PLACED → DELIVERED`), cancellation (`PLACED`/`ACCEPTED`), history |
 | **Module 2.7** | Complete | E2E & security tests, real Atlas temp-DB transaction/concurrency checks, deterministic 34-intent backend evaluation |
 | **Module 2.8** | Complete | FastMCP server mounted at `/mcp` (Streamable HTTP + Bearer JWT auth + 8 required MCP tools delegating to shared services) |
 | **Module 2.9** | Complete | Gemini AI agent (`/api/agent/*`, `/api/agent/chat/stream` SSE) with `MCPToolClient`, prompt-injection wrapping, confirmation gates, `agent_sessions`, `agent_memories` preference memory (`/api/memory`), and M6 evaluator |
 | **Modules 3.1 & 3.2 (React Frontend)** | Complete | 12-route React + Vite app integrated end-to-end with REST APIs, SSE chat streaming + live tool traces + Live Cart panel, live SSE order tracking, and Preference Memory controls |
-| **Evaluation & Challenge Compliance** | Complete | `POST /api/eval/token`, `max_eta` discovery filter, add-to-cart dietary/allergen enforcement, plural allergen normalization, M6 offline/live evaluator, and Atlas + Chrome E2E verification |
+| **Evaluation & Challenge Compliance** | Complete | `POST /api/eval/token` (with `eggetarian` and plural allergen normalization), `max_eta`/`max_prep_minutes`/`max_distance_km` filters, `replace_quantity`/`replace_cart` swaps, M6 offline/live evaluator, external HTTP `mcp` SDK test over TCP `uvicorn`, Chrome E2E (`A–H`), and Atlas verification |
 
 ---
 
@@ -67,10 +67,10 @@ All routes except `/`, `/health`, `/health/database`, `/api/auth/register`, and 
 
 | Method | Path | Auth | Description |
 | :--- | :--- | :--- | :--- |
-| `GET` | `/api/restaurants` | Public | Search/filter by `q`, `city`, `cuisine`, `min_rating`, `price_band`/`min_price_band`/`max_price_band`, `veg_only`, `is_open`, `max_eta`, `lat`/`lng`, `sort_by`, `sort_order`, `page`, `page_size` |
+| `GET` | `/api/restaurants` | Public | Search/filter by `q`, `city`, `cuisine`, `min_rating`, `price_band`/`min_price_band`/`max_price_band`, `veg_only`, `is_open`, `max_eta`, `max_prep_minutes`, `max_distance_km`, `lat`/`lng`, `sort_by` (`rating`/`price_band`/`name`/`eta`/`distance`), `sort_order`, `page`, `page_size` |
 | `GET` | `/api/restaurants/{restaurant_id}` | Public | Restaurant details, prep times (`min`/`max`/`avg`), `accepting_orders`, ETA |
 | `GET` | `/api/restaurants/{restaurant_id}/availability` | Public | Open/closed status, dish counts (`veg`, `jain_friendly`), `unavailable_reason`, ETA |
-| `GET` | `/api/restaurants/{restaurant_id}/menu` | Public | Filter menu by `q`, `veg_type`, `jain_friendly`, `min_price`/`max_price`, spice range, `exclude_allergens`, sorting, pagination |
+| `GET` | `/api/restaurants/{restaurant_id}/menu` | Public | Filter menu by `q`, `veg_type`, `jain_friendly`, `min_price`/`max_price`, `max_prep_minutes`, spice range, `exclude_allergens`, sorting, pagination |
 | `GET` | `/api/dishes/{dish_id}` | Public | Dish details, allergen list, and parent restaurant open status |
 
 **ETA Calculation:** `prep_minutes` (rounded avg across dishes, default `20`) + `travel_minutes` (`max(5, round((distance_km / 25.0) * 60 + 5))` via Haversine when `lat`/`lng` provided, or `15` min `default_estimate`).
@@ -80,7 +80,7 @@ All routes except `/`, `/health`, `/health/database`, `/api/auth/register`, and 
 | Method | Path | Auth | Description |
 | :--- | :--- | :--- | :--- |
 | `GET` | `/api/cart` | Bearer JWT | View user-owned cart with recalculated Decimal totals & `version` |
-| `POST` | `/api/cart/items` | Bearer JWT | Add dish (or increment existing quantity up to `50`); enforces user diet & declared allergen guardrails (`422`), unavailable/closed checks, and single open restaurant (`409`) |
+| `POST` | `/api/cart/items` | Bearer JWT | Add dish, increment, set exact `quantity` (`replace_quantity=true`), or atomically swap (`replace_cart=true`); enforces diet, declared allergens, and delivery-fee-inclusive budget (`422`), plus single open restaurant (`409`) |
 | `PATCH` | `/api/cart/items/{dish_id}` | Bearer JWT | Update cart item quantity (`1`–`50`) and recalculate totals |
 | `DELETE` | `/api/cart/items/{dish_id}` | Bearer JWT | Remove dish from cart (`404` if absent) |
 | `DELETE` | `/api/cart` | Bearer JWT | Clear authenticated user's cart |
@@ -118,9 +118,9 @@ FastMCP runs inside `backend/app/main.py` at `/mcp` (Streamable HTTP). Every too
 
 | Tool Name | Key Arguments | Purpose & Guardrails |
 | :--- | :--- | :--- |
-| `search_restaurants` | `q`, `city`, `cuisine`, `min_rating`, `price_band`, `min_price_band`, `max_price_band`, `veg_only`, `is_open`, `max_eta`, `lat`, `lng`, `sort_by`, `sort_order`, `page`, `page_size` | Search/filter/paginate restaurants with live ETA & regex-escaped queries |
-| `get_menu` | `restaurant_id`, `q`, `veg_type`, `jain_friendly`, `min_price`, `max_price`, `spice_level`, `min_spice_level`, `max_spice_level`, `exclude_allergens`, `sort_by`, `sort_order`, `page`, `page_size` | Explore restaurant dishes with dietary & allergen filtering |
-| `add_to_cart` | `dish_id`, `quantity` (`1`–`50`), optional `restaurant_id` | Server-priced cart mutation enforcing single open restaurant |
+| `search_restaurants` | `q`, `city`, `cuisine`, `min_rating`, `price_band`, `min_price_band`, `max_price_band`, `veg_only`, `is_open`, `max_eta`, `max_prep_minutes`, `max_distance_km`, `lat`, `lng`, `sort_by`, `sort_order`, `page`, `page_size` | Search/filter/paginate restaurants with live ETA, prep-time, distance filtering/sorting & regex-escaped queries |
+| `get_menu` | `restaurant_id`, `q`, `veg_type`, `jain_friendly`, `min_price`, `max_price`, `max_prep_minutes`, `spice_level`, `min_spice_level`, `max_spice_level`, `exclude_allergens`, `sort_by`, `sort_order`, `page`, `page_size` | Explore restaurant dishes with dietary, prep-time & allergen filtering |
+| `add_to_cart` | `dish_id`, `quantity` (`1`–`50`), optional `restaurant_id`, `replace_quantity`, `replace_cart` | Server-priced cart mutation/modification/swap enforcing diet, allergens, budget & single open restaurant |
 | `view_cart` | *(none — derived from JWT)* | Return current cart line items, totals, and `version` |
 | `preview_order` | optional `delivery_address`, `lat`, `lng` | Validate diet/Jain/allergens/budget and issue `confirmation_id` without placing an order |
 | `place_order` | `confirmation_id`, `explicit_confirmed` (`bool`) | Atomically consume confirmation (`explicit_confirmed=True` required strictly above ₹2,000) |
@@ -169,12 +169,13 @@ Twiggy Genie separates isolated offline verification from live external service 
 
 | Check Type | Command | What It Verifies & Latest Verified Result |
 | :--- | :--- | :--- |
-| **Automated Backend Suite** *(Isolated `InMemoryDatabase`)* | `.\.venv\Scripts\python.exe -m pytest backend\tests -v` | Covers auth/eval token, profiles/memory, restaurants (`max_eta`), menus, cart diet/allergen/budget guardrails, order preview/placement/transactions/SSE, E2E & security, CORS, `/mcp`, and Gemini agent/streaming. Latest result: **`95 passed, 1 skipped`** (`1` `StarletteDeprecationWarning`). |
+| **Automated Backend Suite** *(Isolated `InMemoryDatabase`)* | `.\.venv\Scripts\python.exe -m pytest backend\tests -v` | Covers auth/eval token (`eggetarian`), profiles/memory, restaurants (`max_eta`/`max_prep_minutes`/`max_distance_km`), menus, cart `replace_quantity`/`replace_cart` & diet/allergen/budget guardrails, order preview/placement/transactions/SSE, E2E & security, CORS, `/mcp`, and Gemini agent/streaming. Latest result: **`97 passed, 1 skipped`** (`test_agent_live_gemini_smoke`), `1` `StarletteDeprecationWarning`. |
 | **Live Gemini Smoke Test** *(Opt-in external API + `InMemoryDatabase`)* | `$env:RUN_LIVE_GEMINI_TESTS="1"; .\.venv\Scripts\python.exe -m pytest backend\tests\test_agent.py -k live_gemini_smoke -v` | Exercises real `generativelanguage.googleapis.com` (`gemini-3.5-flash-lite`), Bearer JWT auth, and `/mcp` tool discovery without placing any real order. Latest result: **`1 passed, 14 deselected`**. |
 | **Backend Guardrail Evaluator** *(Offline REST + `InMemoryDatabase`)* | `.\.venv\Scripts\python.exe backend\scripts\evaluate_backend_intents.py` | Evaluates deterministic backend/service guardrails against `intents.json`: **`34/34` (`100.0%`) backend-evaluated intents passed**, **`6` clarification intents** separated for the agent evaluator. |
-| **M6 Agent Evaluator (Offline & `--live`)** *(Exercises `POST /api/eval/token` + `/api/agent/chat` + `/mcp`)* | `.\.venv\Scripts\python.exe backend\scripts\evaluate_agent.py` *(or `--live --limit 10`)* | Offline across `40` intents: **`40/40` (`100.0%`) Task Success, `0/40` (`0.0%`) Constraint Violations, `6/6` clarification, `2.85` avg tool calls (`114/114`)**. Live `--live --limit 10` sample (`gemini-3.5-flash-lite`): **`9/10` (`90.0%`) Task Success, `0/10` (`0.0%`) Constraint Violations, `0/10` upstream `503`, `5.30` avg tool calls (`53/53` ok), `267,001` prompt / `3,104` completion tokens (`$0.027942`)** (`id=4` browsed instead of asking clarifying question). |
-| **Isolated MongoDB Atlas Check** *(Temp DB created & dropped)* | `.\.venv\Scripts\python.exe backend\scripts\verify_atlas_integration.py` | Non-destructive verification of real Atlas indexes, unique constraints, replica-set transactions, and concurrent race prevention against a temporary database (`7/7` passed; production `twiggy_genie` untouched: `120` restaurants, `3,000` dishes). |
-| **Frontend Production Build & Headless Chrome E2E** | `cd frontend; npm run build` | Vite bundle built cleanly (`✓ 2035 modules`, `14.13s`). Full-stack Chrome E2E passed all workflows (Auth, Discovery, Cart, StrictMode-safe OrderPreview, OrderPlacement, SSE Tracking/Cancel, Streaming Gemini AI Chat + MCP + Live Cart panel, Profile Memory, Cross-user isolation, `375×812` mobile overflow=`false`, `0` console/runtime errors). |
+| **M6 Agent Evaluator (Offline & `--live`)** *(Exercises `POST /api/eval/token` + `/api/agent/chat` + `/mcp`)* | `.\.venv\Scripts\python.exe backend\scripts\evaluate_agent.py` *(or `--live --limit 10`)* | Offline across `40` intents: **`40/40` (`100.0%`) Task Success, `0/40` (`0.0%`) Constraint Violations, `6/6` clarification, `2.85` avg tool calls (`114/114`), `879.2 ms` avg / `1313.7 ms` p95**. Live `--live --limit 10` sample (`gemini-3.5-flash-lite`): **`7/10` (`70.0%`) Task Success (`7/7` on non-rate-limited calls; intents 8–10 hit upstream `HTTP 429` quota errors), `0/10` (`0.0%`) Constraint Violations, `10/10` guardrails, `1/1 (100.0%)` clarification accuracy, `3.80` avg tool calls (`37/38`), `212,552` prompt / `2,218` completion tokens (`$0.022142`)**. |
+| **Isolated MongoDB Atlas Check** *(Real Atlas DB + temp DB dropped)* | `.\.venv\Scripts\python.exe backend\scripts\verify_database.py` & `verify_atlas_integration.py` | `verify_database.py`: **PASS** (`120` restaurants, `3,000` dishes). `verify_atlas_integration.py`: **`7/7` passed** (unique indexes, 6-thread concurrent transactions, cancel race, temp DB dropped, production `twiggy_genie` untouched). |
+| **External TCP Streamable HTTP MCP Client** *(Real `uvicorn` TCP server + `mcp` SDK)* | External Streamable HTTP client connecting to `http://127.0.0.1:<port>/mcp` | Verified all **`8/8` MCP tools**, `eggetarian` `/api/eval/token`, `max_distance_km`/`max_prep_minutes`, `replace_quantity`/`replace_cart`, order placement, and cross-user `403` isolation against Atlas (`PASS`). Desktop GUI clients (Claude Desktop, Cursor, MCP Inspector) were not separately tested. |
+| **Frontend Production Build & Headless Chrome E2E** | `cd frontend; npm run build` | Vite bundle built cleanly (`✓ 2035 modules`, `17.71s`). Full-stack Chrome E2E passed all workflows (`A–H`: Auth, Discovery, Cart, StrictMode-safe OrderPreview, OrderPlacement, SSE Tracking/Cancel, live Gemini AI Chat + MCP + Live Cart panel, Profile isolation, `mobileOverflow: false`, `0` console/runtime errors). |
 
 ---
 

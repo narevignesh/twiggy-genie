@@ -2,8 +2,10 @@ import { Link, NavLink } from "react-router-dom";
 import {
   Bot,
   Home,
+  Moon,
   ReceiptText,
   ShoppingBag,
+  Sun,
   User,
   UtensilsCrossed,
 } from "lucide-react";
@@ -19,7 +21,7 @@ const NAV_ITEMS = [
 ];
 
 export function Navbar() {
-  const { totalCount, user, isAuthenticated } = useApp();
+  const { totalCount, user, isAuthenticated, theme, toggleTheme } = useApp();
 
   return (
     <header className="tg-navbar">
@@ -44,6 +46,15 @@ export function Navbar() {
         </nav>
 
         <div className="d-flex align-items-center gap-2">
+          <button
+            type="button"
+            className="tg-icon-btn"
+            onClick={toggleTheme}
+            aria-label={theme === "dark" ? "Switch to light mode" : "Switch to dark mode"}
+            title={theme === "dark" ? "Light mode" : "Dark mode"}
+          >
+            {theme === "dark" ? <Sun size={17} /> : <Moon size={17} />}
+          </button>
           {user?.name && (
             <Link
               to="/profile"

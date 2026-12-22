@@ -55,7 +55,7 @@ Copy-Item backend\.env.example backend\.env
 Required variables in `backend\.env`:
 
 ```env
-MONGODB_URI=mongodb+srv://<USERNAME>:<PASSWORD>@cluster0.hzixxnh.mongodb.net/
+MONGODB_URI=mongodb+srv://<USERNAME>:<PASSWORD>@cluster0.xxxxx.mongodb.net/
 MONGODB_DATABASE=twiggy_genie
 
 GEMINI_API_KEY=<your_gemini_api_key>

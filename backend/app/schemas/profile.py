@@ -1,11 +1,32 @@
 """Pydantic schemas for user profile preferences and delivery settings."""
 
 from datetime import datetime
-from typing import List, Literal, Optional
+from typing import Annotated, Any, List, Literal, Optional
 
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, BeforeValidator, Field, field_validator
 
 DietType = Literal["veg", "egg", "nonveg", "jain"]
+
+_DIET_SYNONYMS = {
+    "vegetarian": "veg",
+    "eggetarian": "egg",
+    "eggitarian": "egg",
+    "non-veg": "nonveg",
+    "non_veg": "nonveg",
+    "non veg": "nonveg",
+    "non-vegetarian": "nonveg",
+}
+
+
+def normalize_diet(value: Any) -> Any:
+    """Normalize diet aliases (e.g. 'eggetarian' -> 'egg') before Literal validation."""
+    if value is None or not isinstance(value, str):
+        return value
+    cleaned = value.strip().lower()
+    return _DIET_SYNONYMS.get(cleaned, cleaned)
+
+
+NormalizedDietType = Annotated[DietType, BeforeValidator(normalize_diet)]
 
 
 _ALLERGEN_SYNONYMS = {
@@ -44,7 +65,7 @@ def _clean_optional_text(value: Optional[str]) -> Optional[str]:
 class UserProfileUpdateRequest(BaseModel):
     """Full profile replacement payload (PUT /api/profile)."""
 
-    diet: DietType = "veg"
+    diet: NormalizedDietType = "veg"
     allergens: List[str] = Field(default_factory=list)
     budget: Optional[float] = Field(default=None, gt=0)
     city: Optional[str] = Field(default=None, max_length=100)
@@ -66,7 +87,7 @@ class UserProfileUpdateRequest(BaseModel):
 class UserProfilePatchRequest(BaseModel):
     """Partial profile update payload (PATCH /api/profile)."""
 
-    diet: Optional[DietType] = None
+    diet: Optional[NormalizedDietType] = None
     allergens: Optional[List[str]] = None
     budget: Optional[float] = Field(default=None, gt=0)
     city: Optional[str] = Field(default=None, max_length=100)

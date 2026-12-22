@@ -14,6 +14,8 @@ class CartAddItemRequest(BaseModel):
     dish_id: str = Field(..., min_length=1, max_length=32)
     restaurant_id: Optional[str] = Field(default=None, min_length=1, max_length=32)
     quantity: int = Field(..., ge=1, le=50)
+    replace_quantity: bool = False
+    replace_cart: bool = False
 
 
 class CartUpdateItemRequest(BaseModel):

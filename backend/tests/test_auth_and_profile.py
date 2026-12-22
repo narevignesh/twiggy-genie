@@ -283,3 +283,34 @@ def test_eval_token_creates_fresh_user_profile_and_normalizes_allergens(client):
     assert body1["allergens"] == ["peanut", "tree_nut", "soy"]
     assert body1["city"] == "Bengaluru"
     assert body1["budget"] == 500
+
+
+def test_eval_token_and_profile_accept_eggetarian_and_diet_synonyms(client):
+    """M1 official contract: 'eggetarian', 'vegetarian', and 'non-veg' normalize cleanly."""
+    ev = client.post(
+        "/api/eval/token",
+        json={
+            "diet": "eggetarian",
+            "allergens": ["peanuts"],
+            "city": "Chennai",
+            "budget": 500,
+        },
+    )
+    assert ev.status_code == 200
+    tok = ev.json()["token"]
+    prof = client.get("/api/profile", headers={"Authorization": f"Bearer {tok}"}).json()
+    assert prof["diet"] == "egg"
+    assert prof["allergens"] == ["peanut"]
+
+    # Register with 'Vegetarian' and patch to 'non-veg'
+    reg = client.post(
+        "/api/auth/register",
+        json=_register_payload(email="veg_syn@example.com", diet="Vegetarian"),
+    )
+    assert reg.status_code == 201
+    h = {"Authorization": f"Bearer {reg.json()['access_token']}"}
+    assert client.get("/api/profile", headers=h).json()["diet"] == "veg"
+
+    patched = client.patch("/api/profile", headers=h, json={"diet": "non-veg"})
+    assert patched.status_code == 200
+    assert patched.json()["diet"] == "nonveg"

@@ -76,6 +76,7 @@ def _build_dish_filter(
     spice_level: Optional[int],
     min_spice_level: Optional[int],
     max_spice_level: Optional[int],
+    max_prep_minutes: Optional[int],
     excluded_allergens: List[str],
 ) -> Dict[str, Any]:
     query: Dict[str, Any] = {"restaurant_id": restaurant_id}
@@ -110,6 +111,9 @@ def _build_dish_filter(
     if excluded_allergens:
         query["allergens"] = {"$nin": excluded_allergens}
 
+    if max_prep_minutes is not None:
+        query["prep_minutes"] = {"$lte": int(max_prep_minutes)}
+
     return query
 
 
@@ -123,6 +127,7 @@ def get_restaurant_menu(
     spice_level: Optional[int] = None,
     min_spice_level: Optional[int] = None,
     max_spice_level: Optional[int] = None,
+    max_prep_minutes: Optional[int] = None,
     exclude_allergens: Optional[List[str]] = None,
     sort_by: MenuSortField = "rating",
     sort_order: MenuSortOrder = "desc",
@@ -151,6 +156,9 @@ def get_restaurant_menu(
             "'min_spice_level' cannot be greater than 'max_spice_level'."
         )
 
+    if max_prep_minutes is not None and max_prep_minutes < 1:
+        raise ValidationServiceError("'max_prep_minutes' must be at least 1 minute.")
+
     excluded = parse_excluded_allergens(exclude_allergens)
     dish_filter = _build_dish_filter(
         restaurant_id=cleaned_rest_id,
@@ -162,6 +170,7 @@ def get_restaurant_menu(
         spice_level=spice_level,
         min_spice_level=min_spice_level,
         max_spice_level=max_spice_level,
+        max_prep_minutes=max_prep_minutes,
         excluded_allergens=excluded,
     )
 

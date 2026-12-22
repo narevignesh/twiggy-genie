@@ -38,6 +38,8 @@ export default function Menu() {
   const [search, setSearch] = useState("");
   const [dietFilter, setDietFilter] = useState("all");
   const [priceFilter, setPriceFilter] = useState("all");
+  const [mildOnly, setMildOnly] = useState(false);
+  const [fastPrepOnly, setFastPrepOnly] = useState(false);
   const [excludeMyAllergens, setExcludeMyAllergens] = useState(true);
 
   const [loading, setLoading] = useState(true);
@@ -85,6 +87,12 @@ export default function Menu() {
       if (priceFilter !== "all") {
         params.max_price = Number(priceFilter);
       }
+      if (mildOnly) {
+        params.max_spice_level = 2;
+      }
+      if (fastPrepOnly) {
+        params.max_prep_minutes = 15;
+      }
       if (excludeMyAllergens && profile?.allergens?.length) {
         params.exclude_allergens = profile.allergens.join(",");
       }
@@ -97,7 +105,7 @@ export default function Menu() {
     } finally {
       setLoading(false);
     }
-  }, [selectedRestaurantId, search, dietFilter, priceFilter, excludeMyAllergens, profile]);
+  }, [selectedRestaurantId, search, dietFilter, priceFilter, mildOnly, fastPrepOnly, excludeMyAllergens, profile]);
 
   useEffect(() => {
     const timer = window.setTimeout(() => {
@@ -111,7 +119,7 @@ export default function Menu() {
       <div className="mb-4">
         <h1 className="h3 fw-bold text-white mb-1">Menu &amp; Dietary Explorer</h1>
         <p className="small tg-text-muted mb-3">
-          Select any restaurant to explore real dishes filtered via `/api/restaurants/&#123;id&#125;/menu`.
+          Select a restaurant to filter dishes by diet, price, spice level, preparation time, and allergens.
         </p>
 
         <div className="row g-3 align-items-center mb-3">
@@ -154,8 +162,22 @@ export default function Menu() {
           />
         </div>
 
-        {profile?.allergens?.length > 0 && (
-          <div className="mt-2">
+        <div className="d-flex flex-wrap gap-2 mt-2">
+          <button
+            type="button"
+            className={`tg-chip ${mildOnly ? "active" : ""}`}
+            onClick={() => setMildOnly((v) => !v)}
+          >
+            <span>Mild (Spice ≤ 2)</span>
+          </button>
+          <button
+            type="button"
+            className={`tg-chip ${fastPrepOnly ? "active" : ""}`}
+            onClick={() => setFastPrepOnly((v) => !v)}
+          >
+            <span>Prep ≤ 15m</span>
+          </button>
+          {profile?.allergens?.length > 0 && (
             <button
               type="button"
               className={`tg-chip ${excludeMyAllergens ? "active" : ""}`}
@@ -163,8 +185,8 @@ export default function Menu() {
             >
               <span>Exclude my allergens ({profile.allergens.join(", ")})</span>
             </button>
-          </div>
-        )}
+          )}
+        </div>
       </div>
 
       {error && (

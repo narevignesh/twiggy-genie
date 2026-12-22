@@ -141,15 +141,15 @@ export default function Home() {
           <div className="col-lg-6 p-4 p-md-5">
             <span className="tg-status-pill tg-status-pill--warn mb-2">
               <Sparkles size={13} />
-              Live MongoDB Atlas Discovery
+              Fresh Kitchens Near You
             </span>
             <h1 className="display-6 fw-bold text-white mb-2">
               Good Food, <span className="tg-text-gradient">Good Mood!</span>
             </h1>
             <p className="small tg-text-secondary mb-4" style={{ maxWidth: 440 }}>
-              Browse real restaurants, filter dishes for{" "}
+              Browse curated restaurants, filter dishes for{" "}
               <strong className="text-white">{(profile?.diet || "veg").toUpperCase()}</strong>{" "}
-              preferences, or let Gemini AI + MCP order safely for you.
+              preferences, or let your AI food assistant order safely for you.
             </p>
             <div className="d-flex flex-wrap gap-2">
               <Link to="/menu" className="tg-btn tg-btn--warm">

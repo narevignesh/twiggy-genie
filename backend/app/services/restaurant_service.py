@@ -23,7 +23,7 @@ _DELIVERY_SPEED_KMH = 25.0
 _PICKUP_HANDOFF_MINUTES = 5
 _MIN_TRAVEL_MINUTES = 5
 
-SortField = Literal["rating", "price_band", "name", "eta"]
+SortField = Literal["rating", "price_band", "name", "eta", "distance"]
 SortOrder = Literal["asc", "desc"]
 
 
@@ -259,6 +259,8 @@ def list_restaurants(
     veg_only: Optional[bool] = None,
     is_open: Optional[bool] = None,
     max_eta: Optional[int] = None,
+    max_prep_minutes: Optional[int] = None,
+    max_distance_km: Optional[float] = None,
     user_lat: Optional[float] = None,
     user_lng: Optional[float] = None,
     sort_by: SortField = "rating",
@@ -271,6 +273,19 @@ def list_restaurants(
     validate_coordinates(user_lat, user_lng)
     if max_eta is not None and max_eta < 1:
         raise ValidationServiceError("'max_eta' must be at least 1 minute.")
+    if max_prep_minutes is not None and max_prep_minutes < 1:
+        raise ValidationServiceError("'max_prep_minutes' must be at least 1 minute.")
+    if max_distance_km is not None:
+        if max_distance_km <= 0:
+            raise ValidationServiceError("'max_distance_km' must be greater than 0.")
+        if user_lat is None or user_lng is None:
+            raise ValidationServiceError(
+                "'lat' and 'lng' are required when filtering by 'max_distance_km'."
+            )
+    if sort_by == "distance" and (user_lat is None or user_lng is None):
+        raise ValidationServiceError(
+            "'lat' and 'lng' are required when sorting by 'distance'."
+        )
 
     if (
         min_price_band is not None
@@ -334,12 +349,30 @@ def list_restaurants(
         summary = _build_restaurant_summary(doc, stats, user_lat, user_lng)
         if max_eta is not None and summary["eta"]["eta_minutes"] > max_eta:
             continue
+        if max_prep_minutes is not None and summary["eta"]["prep_minutes"] > max_prep_minutes:
+            continue
+        if (
+            max_distance_km is not None
+            and summary["eta"].get("distance_km") is not None
+            and summary["eta"]["distance_km"] > max_distance_km
+        ):
+            continue
         enriched.append(summary)
 
     reverse = sort_order == "desc"
     if sort_by == "eta":
         enriched.sort(
             key=lambda item: (item["eta"]["eta_minutes"], item["id"]),
+            reverse=reverse,
+        )
+    elif sort_by == "distance":
+        enriched.sort(
+            key=lambda item: (
+                item["eta"]["distance_km"]
+                if item["eta"].get("distance_km") is not None
+                else float("inf"),
+                item["id"],
+            ),
             reverse=reverse,
         )
     elif sort_by == "name":

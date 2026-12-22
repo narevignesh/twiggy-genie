@@ -283,6 +283,14 @@ def test_invalid_and_missing_ids_and_query_params(client, menu_db):
         client.get("/api/restaurants/R001/menu", params={"sort_by": "invalid"}).status_code
         == 422
     )
+    assert client.get("/api/restaurants/R001/menu", params={"max_prep_minutes": 0}).status_code == 422
+
+    prep_filtered = client.get(
+        "/api/restaurants/R001/menu", params={"max_prep_minutes": 15}
+    )
+    assert prep_filtered.status_code == 200
+    assert prep_filtered.json()["total"] >= 1
+    assert all(item["prep_minutes"] <= 15 for item in prep_filtered.json()["items"])
 
 
 def test_menu_database_errors_handled_safely(client, test_settings):

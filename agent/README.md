@@ -63,4 +63,4 @@ $env:RUN_LIVE_GEMINI_TESTS = "1"
 Remove-Item Env:RUN_LIVE_GEMINI_TESTS -ErrorAction SilentlyContinue
 ```
 
-> **Evaluation Distinction:** `evaluate_agent.py` uses a deterministic offline Gemini double against live FastAPI + `/mcp` + `InMemoryDatabase` (`40/40` intents, `6/6` clarification prompts, `40/40` guardrails, `114/114` MCP calls) to test orchestration/guardrail logic reproducibly without paid quota. Only `test_agent_live_gemini_smoke` calls the real Google Gemini API (`gemini-3.5-flash-lite`).
+> **Evaluation Distinction:** `evaluate_agent.py` uses a deterministic offline Gemini double against live FastAPI + `/mcp` + `InMemoryDatabase` (`40/40` intents, `6/6` clarification prompts, `40/40` guardrails, `114/114` MCP calls, `879.2 ms` avg / `1313.7 ms` p95) to test orchestration/guardrail logic reproducibly without paid quota. `test_agent_live_gemini_smoke` (`1 passed, 14 deselected`) and `evaluate_agent.py --live --limit 10` (`7/10` overall with 3 upstream `HTTP 429` quota errors on intents 8–10; `7/7` on non-rate-limited calls, `0/10` constraint violations, `10/10` guardrails) exercise the live Google Gemini API (`gemini-3.5-flash-lite`).

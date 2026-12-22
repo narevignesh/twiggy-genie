@@ -331,6 +331,25 @@ def test_eta_calculation_distance_based_and_sorting(client, seeded_db):
     assert all(item["eta"]["eta_minutes"] <= 20 for item in fast_resp.json()["items"])
     assert client.get("/api/restaurants", params={"max_eta": 0}).status_code == 422
 
+    # Preparation-time and distance filters (with coordinates required for distance)
+    prep_resp = client.get("/api/restaurants", params={"max_prep_minutes": 15})
+    assert prep_resp.status_code == 200
+    assert prep_resp.json()["total"] >= 1
+    assert all(item["eta"]["prep_minutes"] <= 15 for item in prep_resp.json()["items"])
+
+    assert client.get("/api/restaurants", params={"max_distance_km": 10}).status_code == 422
+    assert client.get("/api/restaurants", params={"sort_by": "distance"}).status_code == 422
+
+    dist_resp = client.get(
+        "/api/restaurants",
+        params={"lat": 12.9716, "lng": 77.5946, "max_distance_km": 5.0, "sort_by": "distance", "sort_order": "asc"},
+    )
+    assert dist_resp.status_code == 200
+    assert dist_resp.json()["total"] >= 1
+    dists = [item["eta"]["distance_km"] for item in dist_resp.json()["items"]]
+    assert all(d is not None and d <= 5.0 for d in dists)
+    assert dists == sorted(dists)
+
 
 def test_invalid_query_parameters(client, seeded_db):
     assert client.get("/api/restaurants", params={"min_rating": 5.5}).status_code == 422

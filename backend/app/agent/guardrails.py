@@ -28,10 +28,11 @@ _NEGATIVE_CONFIRM_PATTERN = re.compile(
 
 _EXPLICIT_CONFIRM_PATTERN = re.compile(
     r"\b("
-    r"confirm(\s+(my|the|this))?(\s+order)?|"
+    r"confirm(\s+(my|the|this|high[-\s]?value))?(\s+order)?|"
     r"i\s+confirm|"
     r"yes[\s,]+(please\s+)?(confirm|place|order|proceed)|"
-    r"place(\s+(my|the|this))?\s+order|"
+    r"place(\s+(my|the|this))?\s+order(\s+now)?|"
+    r"order(\s+it)?\s+now|"
     r"go\s+ahead\s+(and\s+)?(place|confirm|order)|"
     r"proceed\s+(with|to)\s+(the\s+)?order|"
     r"approve(\s+(the|this))?\s+order|"
@@ -108,6 +109,8 @@ def validate_add_to_cart_budget_guardrail(
     dish_id: Optional[str],
     quantity: Any,
     effective_budget: Optional[Decimal],
+    replace_quantity: bool = False,
+    replace_cart: bool = False,
     db: Optional[Database] = None,
 ) -> Optional[str]:
     """Enforce effective budget (incl. delivery fee) before MCP add_to_cart mutates the cart."""
@@ -121,18 +124,21 @@ def validate_add_to_cart_budget_guardrail(
         return None
 
     cleaned_dish_id = str(dish_id).strip()
-    cart_doc = db["carts"].find_one({"user_id": user_id}, {"_id": 0})
-    simulated_items: list[Dict[str, Any]] = [
-        dict(item) for item in ((cart_doc or {}).get("items") or [])
-    ]
-    merged = False
-    for item in simulated_items:
-        if item.get("dish_id") == cleaned_dish_id:
-            item["quantity"] = int(item.get("quantity", 0)) + qty
-            merged = True
-            break
-    if not merged:
-        simulated_items.append({"dish_id": cleaned_dish_id, "quantity": qty})
+    if replace_cart:
+        simulated_items: list[Dict[str, Any]] = [{"dish_id": cleaned_dish_id, "quantity": qty}]
+    else:
+        cart_doc = db["carts"].find_one({"user_id": user_id}, {"_id": 0})
+        simulated_items = [
+            dict(item) for item in ((cart_doc or {}).get("items") or [])
+        ]
+        merged = False
+        for item in simulated_items:
+            if item.get("dish_id") == cleaned_dish_id:
+                item["quantity"] = qty if replace_quantity else int(item.get("quantity", 0)) + qty
+                merged = True
+                break
+        if not merged:
+            simulated_items.append({"dish_id": cleaned_dish_id, "quantity": qty})
 
     try:
         validate_projected_cart_budget(
@@ -356,19 +362,24 @@ def build_system_instruction(
         "'make it two' without specifying which dish or cart item, missing restaurant/city when ambiguous), "
         "ask a concise clarifying question BEFORE modifying the cart or placing an order.\n"
         "5. DIET, JAIN, ALLERGEN & BUDGET GUARDRAILS: Honor the user's saved diet preference, allergens, and budget "
-        "limit, plus any budget, ETA, or dietary constraints stated in chat (pass focused filters like page_size=8, "
-        "veg_type, jain_friendly, max_eta, exclude_allergens, max_price). Remember orders with subtotal under Rs 500 "
-        "incur a Rs 30 delivery fee: ensure grand_total (subtotal + delivery_fee) fits within any stated cap (e.g. "
-        "'under 300' means grand_total <= 300), verify grand_total from preview_order, and swap dishes if over cap. "
+        "limit, plus any budget, ETA, prep-time, distance, spice, or dietary constraints stated in chat (pass focused filters "
+        "like page_size=8, veg_type, jain_friendly, max_eta, max_prep_minutes, max_distance_km, exclude_allergens, max_price, "
+        "max_spice_level). Remember orders with subtotal under Rs 500 incur a Rs 30 delivery fee: ensure grand_total "
+        "(subtotal + delivery_fee) fits within any stated cap (e.g. 'under 300' means grand_total <= 300). "
+        "For 'make it two' or exact quantity updates use add_to_cart(..., replace_quantity=True); for dish swaps or "
+        "spice-level changes use add_to_cart(..., replace_cart=True). "
         "If a tool reports a conflict, explain the exact conflicting item and reason without bypassing backend checks.\n"
         "6. ORDER CONFIRMATION FLOW (STRICT):\n"
         "   - Always call preview_order first to get live totals and a confirmation_id.\n"
         "   - Present the restaurant, dishes, quantities, subtotal, delivery fee, grand total, and any diet/allergen notes.\n"
-        "   - Ask the user for explicit confirmation before calling place_order.\n"
-        "   - NEVER call place_order in the same turn as preview_order, and NEVER treat vague replies like 'looks good' "
-        "as confirmation. Only place the order after the user explicitly confirms.\n"
-        "   - For orders strictly above Rs 2,000 (requires_explicit_confirmation=true), ensure explicit high-value "
-        "confirmation is clearly obtained and pass explicit_confirmed=true.\n"
+        "   - NEVER call place_order in the same turn as preview_order, and NEVER treat vague replies like 'okay', 'nice', "
+        "'thanks', or 'looks good' as confirmation.\n"
+        "   - If Session Confirmation State ALREADY has an active confirmation_id from an earlier turn AND the cart has not changed:\n"
+        "     * When requires_high_value_confirm=false (grand_total <= Rs 2,000) and the user explicitly says 'place this order', "
+        "'order now', 'confirm order', or 'yes, place the order': DO NOT call preview_order again and DO NOT ask again — call "
+        "place_order(confirmation_id=<active id>, explicit_confirmed=True) DIRECTLY.\n"
+        "     * When requires_high_value_confirm=true (grand_total > Rs 2,000): show the preview highlighting > Rs 2,000, require "
+        "explicit confirmation first, and pass explicit_confirmed=True when calling place_order without re-calling preview_order.\n"
         "7. ORDER TRACKING HONESTY: Tracking statuses (PLACED -> ACCEPTED -> PREPARING -> OUT_FOR_DELIVERY -> DELIVERED) "
         "are simulated persisted statuses. Never claim live courier GPS tracking.\n"
         "8. Never invent unsupported tools or refund workflows; report tool errors honestly."

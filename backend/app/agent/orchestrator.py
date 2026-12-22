@@ -16,6 +16,7 @@ from pymongo.database import Database
 from app.agent.guardrails import (
     build_system_instruction,
     extract_budget_cap_from_text,
+    is_explicit_order_confirmation,
     resolve_effective_budget,
     validate_add_to_cart_budget_guardrail,
     validate_place_order_guardrail,
@@ -389,6 +390,8 @@ async def _execute_agent_turn(
                             dish_id=safe_args.get("dish_id"),
                             quantity=safe_args.get("quantity", 1),
                             effective_budget=effective_budget,
+                            replace_quantity=bool(safe_args.get("replace_quantity", False)),
+                            replace_cart=bool(safe_args.get("replace_cart", False)),
                             db=guard_db,
                         )
                         if budget_block is not None:
@@ -442,6 +445,48 @@ async def _execute_agent_turn(
                                 )
                             )
                             continue
+
+                    if (
+                        tool_name == "preview_order"
+                        and pending_confirmation
+                        and pending_confirmation.get("confirmation_id")
+                        and not preview_called_this_turn
+                        and not any(
+                            t.succeeded and t.tool_name == "add_to_cart"
+                            for t in tools_called
+                        )
+                        and is_explicit_order_confirmation(user_message)
+                    ):
+                        reused_preview = {
+                            "ok": True,
+                            "data": {
+                                "confirmation_id": pending_confirmation["confirmation_id"],
+                                "grand_total": pending_confirmation.get("grand_total"),
+                                "requires_explicit_confirmation": bool(
+                                    pending_confirmation.get("requires_explicit_confirmation")
+                                ),
+                                "expires_at": pending_confirmation.get("expires_at"),
+                                "note": (
+                                    "Existing preview confirmation_id is already active. "
+                                    "Proceed directly to place_order with this confirmation_id."
+                                ),
+                            },
+                        }
+                        record = AgentToolCallRecord(
+                            tool_name=tool_name,
+                            arguments=safe_args,
+                            succeeded=True,
+                            blocked_by_guardrail=False,
+                        )
+                        tools_called.append(record)
+                        await _notify("tool_result", record.model_dump())
+                        response_parts.append(
+                            types.Part.from_function_response(
+                                name=tool_name,
+                                response=wrap_tool_output_for_model(tool_name, reused_preview),
+                            )
+                        )
+                        continue
 
                     tool_result = await mcp.call_tool(tool_name, safe_args)
                     succeeded = bool(tool_result.get("ok"))

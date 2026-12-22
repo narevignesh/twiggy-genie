@@ -125,16 +125,21 @@ def main() -> int:
                                 target_dish = max(over_200, key=lambda d: d["price"])
                                 break
                         assert target_dish is not None, "No veg dish >200 found in Pune"
-                        client.post(
+                        bud_add = client.post(
                             "/api/cart/items",
                             headers=headers,
                             json={"dish_id": target_dish["id"], "quantity": 10},
                         )
-                        # Budget 400 blocks >400 first
-                        bud_prev = client.post("/api/orders/preview", headers=headers)
-                        assert bud_prev.status_code == 422
+                        # Budget 400 blocks >400 first (enforced immediately on cart mutation)
+                        assert bud_add.status_code == 422
                         # Raise budget to verify >2000 explicit confirmation gate
                         client.patch("/api/profile", headers=headers, json={"budget": 10000})
+                        add_ok = client.post(
+                            "/api/cart/items",
+                            headers=headers,
+                            json={"dish_id": target_dish["id"], "quantity": 10},
+                        )
+                        assert add_ok.status_code == 200
                         high_prev = client.post("/api/orders/preview", headers=headers)
                         assert high_prev.status_code == 200
                         p_body = high_prev.json()

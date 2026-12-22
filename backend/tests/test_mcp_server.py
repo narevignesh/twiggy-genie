@@ -752,10 +752,76 @@ async def test_eval_token_authenticates_with_mcp_streamable_http(mcp_db):
                 assert {t.name for t in tools.tools} == REQUIRED_TOOLS
                 sr = _parse_tool_json(
                     await session.call_tool(
-                        "search_restaurants", {"city": "Bengaluru", "max_eta": 45}
+                        "search_restaurants",
+                        {
+                            "city": "Bengaluru",
+                            "max_eta": 45,
+                            "max_prep_minutes": 15,
+                            "lat": 12.9716,
+                            "lng": 77.5946,
+                            "max_distance_km": 10.0,
+                        },
                     )
                 )
                 assert sr["total"] == 2
                 assert all(item["eta"]["eta_minutes"] <= 45 for item in sr["items"])
+                assert all(item["eta"]["prep_minutes"] <= 15 for item in sr["items"])
+
+                menu_fast = _parse_tool_json(
+                    await session.call_tool(
+                        "get_menu", {"restaurant_id": "R001", "max_prep_minutes": 11}
+                    )
+                )
+                assert all(d["prep_minutes"] <= 11 for d in menu_fast["items"])
+
+                # Exact quantity replacement + atomic swap via add_to_cart MCP tool
+                await session.call_tool("add_to_cart", {"dish_id": "D0001", "quantity": 1})
+                qty2 = _parse_tool_json(
+                    await session.call_tool(
+                        "add_to_cart",
+                        {"dish_id": "D0001", "quantity": 2, "replace_quantity": True},
+                    )
+                )
+                assert qty2["items"][0]["quantity"] == 2
+                swapped = _parse_tool_json(
+                    await session.call_tool(
+                        "add_to_cart",
+                        {"dish_id": "D0002", "quantity": 1, "replace_cart": True},
+                    )
+                )
+                assert [i["dish_id"] for i in swapped["items"]] == ["D0002"]
+    finally:
+        app.dependency_overrides.clear()
+
+
+@pytest.mark.anyio
+async def test_mcp_session_teardown_emits_no_standalone_sse_error_logs(mcp_db, caplog):
+    """Terminating a Streamable HTTP session via DELETE /mcp must not log ClosedResourceError."""
+    import logging
+
+    app.dependency_overrides[get_db] = lambda: mcp_db
+    try:
+        async with app.router.lifespan_context(app):
+            async with httpx.AsyncClient(
+                transport=httpx.ASGITransport(app=app),
+                base_url="http://testserver",
+            ) as rest_client:
+                resp = await rest_client.post(
+                    "/api/eval/token",
+                    json={"diet": "veg", "allergens": [], "city": "Bengaluru", "budget": 500},
+                )
+                assert resp.status_code == 200
+                token = resp.json()["token"]
+
+            with caplog.at_level(logging.ERROR, logger="mcp.server.streamable_http"):
+                async with _open_mcp_session(token) as session:
+                    tools = await session.list_tools()
+                    assert len(tools.tools) == 8
+
+            sse_errors = [
+                rec for rec in caplog.records
+                if rec.name == "mcp.server.streamable_http" and rec.levelno >= logging.ERROR
+            ]
+            assert sse_errors == []
     finally:
         app.dependency_overrides.clear()

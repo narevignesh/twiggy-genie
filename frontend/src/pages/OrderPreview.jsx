@@ -61,8 +61,11 @@ export default function OrderPreview() {
   }, [profile]);
 
   useEffect(() => {
-    loadPreview();
+    const timer = window.setTimeout(() => {
+      loadPreview();
+    }, 0);
     return () => {
+      window.clearTimeout(timer);
       requestIdRef.current += 1;
     };
   }, [loadPreview]);

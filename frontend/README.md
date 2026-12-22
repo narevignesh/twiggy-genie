@@ -1,19 +1,22 @@
-# Twiggy Genie — React Frontend (Module 3.1 Foundation)
+# Twiggy Genie — React Frontend
 
-This directory contains the Vite + React UI foundation and API service layer for **Twiggy Genie**.
+Single-page React 18 + Vite application for **Twiggy Genie**, integrated with the FastAPI REST API, Server-Sent Events (SSE) streams, and MCP-backed Gemini AI assistant.
 
 ## Technology Stack
 
-- **React 18 + Vite**
-- **Bootstrap 5** (grid and layout utilities) + custom twilight-violet glassmorphism design system (`src/styles/`)
-- **React Router** (`src/routes/AppRouter.jsx`)
-- **Axios** (`src/services/api.js`) with modular backend service wrappers matching the FastAPI backend
-- **Framer Motion** (`MotionConfig reducedMotion="user"`) + CSS animations (`src/styles/animations.css`)
-- **Lucide React** icons
+- **React 18 + Vite 6**
+- **Bootstrap 5** grid utilities + custom midnight-violet glassmorphism design system (`src/styles/`)
+- **React Router DOM v6** (`12` routes in `src/routes/AppRouter.jsx`)
+- **Axios** + native Fetch **ReadableStream SSE** (`src/services/api.js`)
+- **Framer Motion** (`MotionConfig reducedMotion="user"`) & **Lucide React** icons
 
-## Scope (Module 3.1)
+## Integrated Features
 
-Module 3.1 delivers all 12 core UI pages (`Welcome`, `Login`, `Register`, `Home`, `RestaurantDetails`, `Menu`, `Cart`, `OrderPreview`, `Orders`, `OrderTracking`, `AIChat`, `Profile`), reusable UI components, and the API service foundation. Live authentication, order submission, and Gemini/MCP chat wiring belong to Module 3.2; preview screens are explicitly labeled as UI preview mode.
+- User signup, login, Bearer JWT session persistence, and profile preferences (`diet`, `allergens`, `budget`, `city`, `delivery_address`)
+- Restaurant discovery (`q`, `city`, `cuisine`, `veg_only`, `is_open`, `max_eta`) and dietary/allergen-safe menu browsing (`veg_type`, `jain_friendly`, price, spice level, `max_prep_minutes`)
+- Real backend cart synchronization, optimistic `version` handling, and server-verified order preview + explicit confirmation (`> ₹2,000` gate)
+- Live streaming Gemini AI chat (`POST /api/agent/chat/stream`) with real-time MCP tool traces, embedded **Live Cart** panel, and multi-turn order confirmation
+- Simulated order lifecycle tracking with live SSE updates (`GET /api/orders/{order_id}/stream`), cancellation (`PLACED`/`ACCEPTED`), and user-scoped AI Preference Memory controls (`/profile`)
 
 ## Commands
 

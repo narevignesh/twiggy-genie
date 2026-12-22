@@ -583,3 +583,41 @@ def test_cart_enforces_budget_inclusive_of_delivery_fee_on_add_and_update(client
     up_over = client.patch("/api/cart/items/D0001", headers=headers, json={"quantity": 2})
     assert up_over.status_code == 422
     assert client.get("/api/cart", headers=headers).json()["items"][0]["quantity"] == 1
+
+
+def test_cart_replace_quantity_and_atomic_swap(client, cart_db):
+    """M4 regression: replace_quantity sets exact qty and replace_cart atomically swaps dishes safely."""
+    _uid, headers = _register_and_headers(client, "swap_cart@example.com")
+
+    # Add D0001 qty=1
+    assert client.post("/api/cart/items", headers=headers, json={"dish_id": "D0001", "quantity": 1}).status_code == 200
+    # "make it two" using replace_quantity=True -> qty becomes 2 (not 3)
+    rep = client.post(
+        "/api/cart/items",
+        headers=headers,
+        json={"dish_id": "D0001", "quantity": 2, "replace_quantity": True},
+    )
+    assert rep.status_code == 200
+    assert rep.json()["items"][0]["quantity"] == 2
+
+    # Attempt invalid swap to sold-out dish D0003 with replace_cart=True -> original cart preserved!
+    bad_swap = client.post(
+        "/api/cart/items",
+        headers=headers,
+        json={"dish_id": "D0003", "quantity": 1, "replace_cart": True},
+    )
+    assert bad_swap.status_code == 422
+    still = client.get("/api/cart", headers=headers).json()
+    assert still["items"][0]["dish_id"] == "D0001"
+    assert still["items"][0]["quantity"] == 2
+
+    # Valid swap to D0004 (R002) using replace_cart=True -> replaces cart cleanly
+    good_swap = client.post(
+        "/api/cart/items",
+        headers=headers,
+        json={"dish_id": "D0004", "quantity": 1, "replace_cart": True},
+    )
+    assert good_swap.status_code == 200
+    swapped = good_swap.json()
+    assert swapped["restaurant"]["id"] == "R002"
+    assert [i["dish_id"] for i in swapped["items"]] == ["D0004"]

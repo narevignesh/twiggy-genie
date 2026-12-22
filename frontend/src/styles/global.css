@@ -20,10 +20,17 @@ body {
 body {
   min-height: 100vh;
   background-image:
-    radial-gradient(ellipse 68% 45% at 14% 0%, rgba(124, 58, 237, 0.24), transparent 70%),
-    radial-gradient(ellipse 52% 40% at 88% 8%, rgba(236, 72, 153, 0.16), transparent 68%),
-    radial-gradient(ellipse 50% 42% at 50% 100%, rgba(249, 115, 22, 0.09), transparent 70%);
+    radial-gradient(ellipse 68% 45% at 14% 0%, rgba(124, 92, 191, 0.14), transparent 70%),
+    radial-gradient(ellipse 52% 40% at 88% 8%, rgba(212, 104, 156, 0.1), transparent 68%),
+    radial-gradient(ellipse 50% 42% at 50% 100%, rgba(245, 158, 11, 0.06), transparent 70%);
   background-attachment: fixed;
+  transition: background-color var(--tg-transition), color var(--tg-transition);
+}
+
+[data-theme="light"] body {
+  background-image:
+    radial-gradient(ellipse 68% 45% at 14% 0%, rgba(124, 92, 191, 0.08), transparent 70%),
+    radial-gradient(ellipse 52% 40% at 88% 8%, rgba(212, 104, 156, 0.06), transparent 68%);
 }
 
 h1,
@@ -81,14 +88,14 @@ img {
 .tg-orb {
   position: absolute;
   border-radius: 50%;
-  filter: blur(80px);
-  opacity: 0.42;
+  filter: blur(90px);
+  opacity: 0.22;
 }
 
 .tg-orb--purple {
   width: 380px;
   height: 380px;
-  background: rgba(124, 58, 237, 0.42);
+  background: rgba(124, 92, 191, 0.34);
   top: -120px;
   left: -80px;
 }
@@ -96,7 +103,7 @@ img {
 .tg-orb--orange {
   width: 320px;
   height: 320px;
-  background: rgba(249, 115, 22, 0.24);
+  background: rgba(245, 158, 11, 0.18);
   bottom: 6%;
   right: -90px;
 }
@@ -104,9 +111,13 @@ img {
 .tg-orb--pink {
   width: 280px;
   height: 280px;
-  background: rgba(236, 72, 153, 0.22);
+  background: rgba(212, 104, 156, 0.18);
   top: 42%;
   left: 55%;
+}
+
+[data-theme="light"] .tg-orb {
+  opacity: 0.12;
 }
 
 .tg-app-shell {
@@ -144,10 +155,14 @@ img {
 }
 
 .tg-text-gradient {
-  background: linear-gradient(120deg, #ffffff 0%, #ddd6fe 45%, #f9a8d4 78%, #fbbf24 100%);
+  background: var(--tg-text-gradient);
   -webkit-background-clip: text;
   background-clip: text;
   color: transparent;
+}
+
+.tg-text-secondary {
+  color: var(--tg-text-secondary);
 }
 
 .tg-text-lavender {
@@ -156,6 +171,15 @@ img {
 
 .tg-text-muted {
   color: var(--tg-text-muted);
+}
+
+[data-theme="light"] .text-white {
+  color: var(--tg-text-primary) !important;
+}
+
+[data-theme="light"] .tg-btn--primary .text-white,
+[data-theme="light"] .tg-user-bubble .text-white {
+  color: #ffffff !important;
 }
 
 .tg-mono {

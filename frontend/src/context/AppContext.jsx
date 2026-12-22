@@ -37,6 +37,27 @@ export function AppProvider({ children }) {
   const [cartLoading, setCartLoading] = useState(false);
   const [favorites, setFavorites] = useState([]);
   const [toasts, setToasts] = useState([]);
+  const [theme, setTheme] = useState(() => {
+    try {
+      const saved = window.localStorage.getItem("tg_theme");
+      return saved === "light" ? "light" : "dark";
+    } catch {
+      return "dark";
+    }
+  });
+
+  useEffect(() => {
+    document.documentElement.setAttribute("data-theme", theme);
+    try {
+      window.localStorage.setItem("tg_theme", theme);
+    } catch {
+      // ignore storage limits
+    }
+  }, [theme]);
+
+  const toggleTheme = useCallback(() => {
+    setTheme((prev) => (prev === "dark" ? "light" : "dark"));
+  }, []);
 
   const dismissToast = useCallback((id) => {
     setToasts((prev) => prev.filter((item) => item.id !== id));
@@ -336,6 +357,8 @@ export function AppProvider({ children }) {
       clearCart,
       favorites,
       toggleFavorite,
+      theme,
+      toggleTheme,
       toasts,
       showToast,
       dismissToast,
@@ -362,6 +385,8 @@ export function AppProvider({ children }) {
       clearCart,
       favorites,
       toggleFavorite,
+      theme,
+      toggleTheme,
       toasts,
       showToast,
       dismissToast,
