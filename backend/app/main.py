@@ -11,6 +11,8 @@ from pymongo.errors import PyMongoError
 from app.api.agent import router as agent_router
 from app.api.auth import router as auth_router
 from app.api.cart import router as cart_router
+from app.api.eval import router as eval_router
+from app.api.memory import router as memory_router
 from app.api.menu import router as menu_router
 from app.api.orders import router as orders_router
 from app.api.profile import router as profile_router
@@ -22,6 +24,7 @@ from app.services.agent_session_service import ensure_agent_session_indexes
 from app.services.auth_service import ensure_auth_indexes
 from app.services.cart_service import ensure_cart_indexes
 from app.services.exceptions import ServiceError
+from app.services.memory_service import ensure_memory_indexes
 from app.services.order_service import (
     ensure_order_confirmation_indexes,
     ensure_order_indexes,
@@ -42,6 +45,7 @@ async def lifespan(_app: FastAPI):
             ensure_order_confirmation_indexes(db)
             ensure_order_indexes(db)
             ensure_agent_session_indexes(db)
+            ensure_memory_indexes(db)
         except (PyMongoError, ValueError):
             pass
     session_manager = _mcp_asgi_app.refresh()
@@ -82,6 +86,8 @@ app.include_router(menu_router)
 app.include_router(cart_router)
 app.include_router(orders_router)
 app.include_router(agent_router)
+app.include_router(eval_router)
+app.include_router(memory_router)
 
 
 @app.get("/", tags=["root"])

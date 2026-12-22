@@ -66,6 +66,65 @@ def _assert_cart_ownership(cart_doc: Dict[str, Any], user_id: str) -> None:
         raise ForbiddenError("Access denied for another user's cart.")
 
 
+def validate_dish_diet_and_allergens(
+    dish_doc: Dict[str, Any],
+    user_diet: str,
+    user_allergens: List[str],
+) -> None:
+    """Enforce dietary preferences and conservative allergen checks against a dish."""
+    dish_id = dish_doc["id"]
+    dish_name = dish_doc.get("name", dish_id)
+    veg_type = dish_doc.get("veg_type")
+    jain_friendly = bool(dish_doc.get("jain_friendly", False))
+
+    if user_diet == "jain":
+        if veg_type != "veg" or not jain_friendly:
+            raise ValidationServiceError(
+                f"Dish '{dish_name}' ({dish_id}) violates your Jain dietary preference."
+            )
+    elif user_diet == "veg":
+        if veg_type != "veg":
+            raise ValidationServiceError(
+                f"Dish '{dish_name}' ({dish_id}, veg_type='{veg_type}') violates your vegetarian dietary preference."
+            )
+    elif user_diet == "egg":
+        if veg_type not in {"veg", "egg"}:
+            raise ValidationServiceError(
+                f"Dish '{dish_name}' ({dish_id}, veg_type='{veg_type}') violates your eggetarian dietary preference."
+            )
+
+    if user_allergens:
+        raw_allergens = dish_doc.get("allergens")
+        if "allergens" not in dish_doc or not isinstance(raw_allergens, list):
+            raise ValidationServiceError(
+                f"Allergen information is missing or uncertain for '{dish_name}' ({dish_id}); "
+                "cannot verify safety against your allergen restrictions."
+            )
+        dish_allergens = set(normalize_allergens(raw_allergens))
+        if veg_type == "egg":
+            dish_allergens.add("egg")
+
+        conflicts = sorted(set(user_allergens) & dish_allergens)
+        if conflicts:
+            raise ValidationServiceError(
+                f"Dish '{dish_name}' ({dish_id}) contains restricted allergen(s): {', '.join(conflicts)}."
+            )
+
+
+def _validate_user_profile_for_dish(
+    target_db: Database,
+    user_id: str,
+    dish_doc: Dict[str, Any],
+) -> None:
+    """Enforce the user's stored dietary & allergen guardrails when modifying the cart."""
+    profile = target_db["user_profiles"].find_one({"user_id": user_id}, {"_id": 0})
+    if profile is None:
+        return
+    user_diet = profile.get("diet", "veg")
+    user_allergens = normalize_allergens(list(profile.get("allergens") or []))
+    validate_dish_diet_and_allergens(dish_doc, user_diet, user_allergens)
+
+
 def _get_or_create_cart_doc(target_db: Database, user_id: str) -> Dict[str, Any]:
     ensure_cart_indexes(target_db)
     cart_doc = target_db["carts"].find_one({"user_id": user_id}, {"_id": 0})
@@ -308,6 +367,7 @@ def add_item_to_cart(
             dish_id=payload.dish_id,
             expected_restaurant_id=payload.restaurant_id,
         )
+        _validate_user_profile_for_dish(target_db, user_id, dish_doc)
         cart_doc = _get_or_create_cart_doc(target_db, user_id)
         _assert_cart_ownership(cart_doc, user_id)
 
@@ -405,6 +465,7 @@ def update_cart_item_quantity(
         _dish_doc, rest_doc = _fetch_dish_and_restaurant(
             target_db, dish_id=cleaned_dish_id
         )
+        _validate_user_profile_for_dish(target_db, user_id, _dish_doc)
         target_item["quantity"] = payload.quantity
 
         saved_doc = _save_cart_with_version(

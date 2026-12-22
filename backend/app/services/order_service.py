@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal, ROUND_HALF_UP
 import hashlib
@@ -9,7 +10,8 @@ import json
 import math
 import re
 import secrets
-from typing import Any, Dict, List, Optional, Tuple
+import threading
+from typing import Any, Dict, List, Optional, Set, Tuple
 import uuid
 
 from pymongo import ASCENDING, ReturnDocument
@@ -31,6 +33,7 @@ from app.services.cart_service import (
     _to_decimal,
     _to_money_float,
     calculate_delivery_fee,
+    validate_dish_diet_and_allergens,
 )
 from app.services.exceptions import (
     ConflictError,
@@ -39,6 +42,7 @@ from app.services.exceptions import (
     ServiceError,
     ValidationServiceError,
 )
+from app.services.memory_service import learn_from_placed_order
 from app.services.profile_service import get_user_profile
 from app.services.restaurant_service import calculate_eta, validate_coordinates
 
@@ -55,6 +59,74 @@ _ALLOWED_TRANSITIONS: Dict[str, set[str]] = {
     "CANCELLED": set(),
 }
 _CANCELLABLE_STATUSES = {"PLACED", "ACCEPTED"}
+
+_STREAM_LOCK = threading.Lock()
+_ORDER_STREAMS: Dict[str, Set[Tuple[asyncio.AbstractEventLoop, asyncio.Queue]]] = {}
+
+
+def subscribe_order_stream(
+    order_id: str,
+    loop: asyncio.AbstractEventLoop,
+) -> asyncio.Queue:
+    """Subscribe an SSE consumer queue for live order status updates."""
+    queue: asyncio.Queue = asyncio.Queue(maxsize=32)
+    with _STREAM_LOCK:
+        _ORDER_STREAMS.setdefault(order_id, set()).add((loop, queue))
+    return queue
+
+
+def unsubscribe_order_stream(
+    order_id: str,
+    loop: asyncio.AbstractEventLoop,
+    queue: asyncio.Queue,
+) -> None:
+    """Remove an SSE consumer queue when the stream closes."""
+    with _STREAM_LOCK:
+        subscribers = _ORDER_STREAMS.get(order_id)
+        if not subscribers:
+            return
+        subscribers.discard((loop, queue))
+        if not subscribers:
+            _ORDER_STREAMS.pop(order_id, None)
+
+
+def _publish_order_tracking_event(
+    user_id: str,
+    order_id: str,
+    target_db: Database,
+) -> None:
+    """Best-effort push of updated order tracking snapshot to active SSE listeners."""
+    with _STREAM_LOCK:
+        subscribers = list(_ORDER_STREAMS.get(order_id) or [])
+    if not subscribers:
+        return
+    try:
+        snapshot = get_order_tracking(
+            user_id=user_id,
+            order_id=order_id,
+            actor_user_id=user_id,
+            db=target_db,
+        )
+    except Exception:
+        return
+
+    def _safe_put(q: asyncio.Queue) -> None:
+        if q.full():
+            try:
+                q.get_nowait()
+            except asyncio.QueueEmpty:
+                pass
+        try:
+            q.put_nowait(snapshot)
+        except asyncio.QueueFull:
+            pass
+
+    for loop, queue in subscribers:
+        try:
+            if not loop.is_closed():
+                loop.call_soon_threadsafe(_safe_put, queue)
+        except RuntimeError:
+            pass
 
 
 def _resolve_db(db: Optional[Database]) -> Database:
@@ -142,51 +214,6 @@ def _compute_snapshot_hash(
     return hashlib.sha256(encoded).hexdigest()
 
 
-def _validate_diet_and_allergens(
-    dish_doc: Dict[str, Any],
-    user_diet: str,
-    user_allergens: List[str],
-) -> None:
-    """Enforce dietary preferences and conservative allergen checks against a dish."""
-    dish_id = dish_doc["id"]
-    dish_name = dish_doc.get("name", dish_id)
-    veg_type = dish_doc.get("veg_type")
-    jain_friendly = bool(dish_doc.get("jain_friendly", False))
-
-    if user_diet == "jain":
-        if veg_type != "veg" or not jain_friendly:
-            raise ValidationServiceError(
-                f"Dish '{dish_name}' ({dish_id}) violates your Jain dietary preference."
-            )
-    elif user_diet == "veg":
-        if veg_type != "veg":
-            raise ValidationServiceError(
-                f"Dish '{dish_name}' ({dish_id}, veg_type='{veg_type}') violates your vegetarian dietary preference."
-            )
-    elif user_diet == "egg":
-        if veg_type not in {"veg", "egg"}:
-            raise ValidationServiceError(
-                f"Dish '{dish_name}' ({dish_id}, veg_type='{veg_type}') violates your eggetarian dietary preference."
-            )
-
-    if user_allergens:
-        raw_allergens = dish_doc.get("allergens")
-        if "allergens" not in dish_doc or not isinstance(raw_allergens, list):
-            raise ValidationServiceError(
-                f"Allergen information is missing or uncertain for '{dish_name}' ({dish_id}); "
-                "cannot verify safety against your allergen restrictions."
-            )
-        dish_allergens = set(normalize_allergens(raw_allergens))
-        if veg_type == "egg":
-            dish_allergens.add("egg")
-
-        conflicts = sorted(set(user_allergens) & dish_allergens)
-        if conflicts:
-            raise ValidationServiceError(
-                f"Dish '{dish_name}' ({dish_id}) contains restricted allergen(s): {', '.join(conflicts)}."
-            )
-
-
 def _evaluate_cart_snapshot(
     target_db: Database,
     user_id: str,
@@ -251,7 +278,7 @@ def _evaluate_cart_snapshot(
                 f"Dish '{dish_doc.get('name', dish_id)}' ({dish_id}) is currently unavailable."
             )
 
-        _validate_diet_and_allergens(dish_doc, user_diet, user_allergens)
+        validate_dish_diet_and_allergens(dish_doc, user_diet, user_allergens)
 
         unit_price = _to_decimal(dish_doc["price"])
         item_subtotal = (unit_price * qty).quantize(_TWO_PLACES, rounding=ROUND_HALF_UP)
@@ -798,7 +825,10 @@ def place_order(
 
             return _serialize_order(order_doc)
 
-        return _run_with_optional_transaction(target_db, _execute_place)
+        result = _run_with_optional_transaction(target_db, _execute_place)
+        learn_from_placed_order(user_id=user_id, order_doc=result, db=target_db)
+        _publish_order_tracking_event(user_id=user_id, order_id=result["order_id"], target_db=target_db)
+        return result
     except (
         ForbiddenError,
         ConflictError,
@@ -1014,7 +1044,9 @@ def transition_order_status(
 
             return _serialize_order(updated_doc)
 
-        return _run_with_optional_transaction(target_db, _execute_transition)
+        result = _run_with_optional_transaction(target_db, _execute_transition)
+        _publish_order_tracking_event(user_id=user_id, order_id=cleaned_order_id, target_db=target_db)
+        return result
     except (
         ForbiddenError,
         ConflictError,
@@ -1134,7 +1166,9 @@ def cancel_order(
 
             return _serialize_order(cancelled_doc)
 
-        return _run_with_optional_transaction(target_db, _execute_cancel)
+        result = _run_with_optional_transaction(target_db, _execute_cancel)
+        _publish_order_tracking_event(user_id=user_id, order_id=cleaned_order_id, target_db=target_db)
+        return result
     except (
         ForbiddenError,
         ConflictError,

@@ -135,6 +135,7 @@ def validate_place_order_guardrail(
 def build_system_instruction(
     profile: Optional[Dict[str, Any]],
     pending_confirmation: Optional[Dict[str, Any]],
+    memory: Optional[Dict[str, Any]] = None,
 ) -> str:
     """Build the system instruction with user constraints and strict safety rules."""
     profile_lines = []
@@ -169,11 +170,36 @@ def build_system_instruction(
 
     profile_block = "\n".join(profile_lines)
 
+    memory_lines = []
+    if memory:
+        cuisines = memory.get("favorite_cuisines") or []
+        dishes = memory.get("favorite_dishes") or []
+        notes = memory.get("custom_notes") or []
+        spice_max = memory.get("preferred_spice_max")
+        if cuisines:
+            memory_lines.append(f"- Favorite cuisines from past orders: {', '.join(cuisines)}")
+        if dishes:
+            memory_lines.append(f"- Frequently ordered dishes: {', '.join(dishes[:5])}")
+        if spice_max is not None:
+            memory_lines.append(f"- Preferred max spice level: {spice_max}/5")
+        if notes:
+            memory_lines.append(f"- Preference notes: {'; '.join(notes[:4])}")
+
+    memory_block = (
+        "\nLearned Preference Memory (SOFT ADVISORY ONLY — NEVER override explicit current-turn "
+        "user instructions or strict stored diet/allergen/budget guardrails):\n"
+        + "\n".join(memory_lines)
+        + "\n"
+        if memory_lines
+        else ""
+    )
+
     return (
         "You are Twiggy Genie, a helpful, concise, and strictly safe AI food-ordering assistant.\n"
         "\n"
         "User Profile Context (from verified backend profile):\n"
         f"{profile_block}\n"
+        f"{memory_block}"
         f"Session Confirmation State: {pending_line}\n"
         "\n"
         "Mandatory Safety & Execution Rules:\n"
@@ -186,8 +212,11 @@ def build_system_instruction(
         "'make it two' without specifying which dish or cart item, missing restaurant/city when ambiguous), "
         "ask a concise clarifying question BEFORE modifying the cart or placing an order.\n"
         "5. DIET, JAIN, ALLERGEN & BUDGET GUARDRAILS: Honor the user's saved diet preference, allergens, and budget "
-        "limit, plus any budget or dietary constraints stated in chat. If a tool reports a conflict, explain the exact "
-        "conflicting item and reason without bypassing backend checks.\n"
+        "limit, plus any budget, ETA, or dietary constraints stated in chat (pass focused filters like page_size=8, "
+        "veg_type, jain_friendly, max_eta, exclude_allergens, max_price). Remember orders with subtotal under Rs 500 "
+        "incur a Rs 30 delivery fee: ensure grand_total (subtotal + delivery_fee) fits within any stated cap (e.g. "
+        "'under 300' means grand_total <= 300), verify grand_total from preview_order, and swap dishes if over cap. "
+        "If a tool reports a conflict, explain the exact conflicting item and reason without bypassing backend checks.\n"
         "6. ORDER CONFIRMATION FLOW (STRICT):\n"
         "   - Always call preview_order first to get live totals and a confirmation_id.\n"
         "   - Present the restaurant, dishes, quantities, subtotal, delivery fee, grand total, and any diet/allergen notes.\n"

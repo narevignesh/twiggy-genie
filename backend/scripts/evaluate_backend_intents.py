@@ -172,14 +172,13 @@ def main() -> int:
                             if conflict_dish:
                                 break
                         if conflict_dish is not None:
-                            client.post(
+                            blocked = client.post(
                                 "/api/cart/items",
                                 headers=headers,
                                 json={"dish_id": conflict_dish["id"], "quantity": 1},
                             )
-                            blocked = client.post("/api/orders/preview", headers=headers)
                             assert blocked.status_code == 422
-                            client.delete("/api/cart", headers=headers)
+                            assert client.get("/api/cart", headers=headers).json()["items"] == []
 
                         # Confirm safe allergen-free alternative exists via menu filter
                         safe_found = False

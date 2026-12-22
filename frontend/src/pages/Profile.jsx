@@ -9,11 +9,14 @@ import {
   MapPin,
   ReceiptText,
   ShieldAlert,
+  Sparkles,
+  Trash2,
 } from "lucide-react";
 import { MainLayout } from "../layouts/MainLayout";
 import { ActionButton, GlassCard, ModalDialog } from "../components/common/UIComponents";
 import { useApp } from "../context/AppContext";
 import { listOrders } from "../services/orderService";
+import { clearMemory, getMemory } from "../services/memoryService";
 import { normalizeApiError } from "../services/api";
 
 export default function Profile() {
@@ -23,6 +26,8 @@ export default function Profile() {
   const [editOpen, setEditOpen] = useState(false);
   const [saving, setSaving] = useState(false);
   const [orderCount, setOrderCount] = useState(null);
+  const [memory, setMemory] = useState(null);
+  const [clearingMemory, setClearingMemory] = useState(false);
   const [draft, setDraft] = useState({
     diet: profile?.diet || "veg",
     allergens: (profile?.allergens || []).join(", "),
@@ -48,10 +53,29 @@ export default function Profile() {
         if (active) setOrderCount(res.total ?? 0);
       })
       .catch(() => {});
+    getMemory()
+      .then((mem) => {
+        if (active) setMemory(mem);
+      })
+      .catch(() => {});
     return () => {
       active = false;
     };
   }, []);
+
+  const handleClearMemory = async () => {
+    if (clearingMemory) return;
+    setClearingMemory(true);
+    try {
+      const reset = await clearMemory();
+      setMemory(reset);
+      showToast("Memory Cleared", "AI learned preferences have been reset.", "info");
+    } catch (err) {
+      showToast("Reset Failed", normalizeApiError(err).message, "warn");
+    } finally {
+      setClearingMemory(false);
+    }
+  };
 
   const handleSave = async (e) => {
     e.preventDefault();
@@ -203,6 +227,53 @@ export default function Profile() {
                   </div>
                 </div>
               </div>
+            </div>
+          </GlassCard>
+
+          <GlassCard className="p-4 mb-3">
+            <div className="d-flex justify-content-between align-items-center mb-2 gap-2">
+              <h2 className="h6 fw-bold tg-text-lavender mb-0 d-flex align-items-center gap-2">
+                <Sparkles size={16} color="#a78bfa" />
+                <span>AI Preference Memory</span>
+              </h2>
+              <button
+                type="button"
+                className="tg-btn tg-btn--glass tg-btn--sm"
+                disabled={clearingMemory}
+                onClick={handleClearMemory}
+              >
+                <Trash2 size={13} color="#fda4af" />
+                <span>{clearingMemory ? "Clearing..." : "Clear Memory"}</span>
+              </button>
+            </div>
+            <p className="small tg-text-muted mb-3">
+              Advisory taste memory learned from past orders &amp; chat (never overrides dietary or allergen rules).
+            </p>
+            <div className="d-flex flex-column gap-2 small">
+              <div>
+                <span className="tg-text-muted">Favorite Cuisines: </span>
+                <span className="text-white">
+                  {memory?.favorite_cuisines?.length ? memory.favorite_cuisines.join(", ") : "None yet"}
+                </span>
+              </div>
+              <div>
+                <span className="tg-text-muted">Preferred Spice Max: </span>
+                <span className="text-white">
+                  {memory?.preferred_spice_max ? `${memory.preferred_spice_max}/5` : "Not learned yet"}
+                </span>
+              </div>
+              <div>
+                <span className="tg-text-muted">Favorite Dishes: </span>
+                <span className="text-white">
+                  {memory?.favorite_dishes?.length ? memory.favorite_dishes.slice(0, 4).join(", ") : "None yet"}
+                </span>
+              </div>
+              {memory?.custom_notes?.length > 0 && (
+                <div>
+                  <span className="tg-text-muted">Notes: </span>
+                  <span className="tg-text-lavender">{memory.custom_notes.join(" · ")}</span>
+                </div>
+              )}
             </div>
           </GlassCard>
 

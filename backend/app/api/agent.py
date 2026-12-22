@@ -3,10 +3,11 @@
 from __future__ import annotations
 
 from fastapi import APIRouter, Depends, Request, Response, status
+from fastapi.responses import StreamingResponse
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from pymongo.database import Database
 
-from app.agent.orchestrator import run_agent_chat
+from app.agent.orchestrator import run_agent_chat, run_agent_chat_stream
 from app.api.dependencies import get_current_user, get_db
 from app.schemas.agent import (
     AgentChatRequest,
@@ -40,6 +41,29 @@ async def chat_with_agent(
         session_id=payload.session_id,
         db=db,
         fastapi_app=request.app,
+    )
+
+
+@router.post("/chat/stream")
+async def stream_chat_with_agent(
+    payload: AgentChatRequest,
+    request: Request,
+    current_user: dict = Depends(get_current_user),
+    credentials: HTTPAuthorizationCredentials = Depends(_bearer_scheme),
+    db: Database = Depends(get_db),
+):
+    """Stream AI assistant progress, MCP tool execution traces, and text deltas over SSE."""
+    return StreamingResponse(
+        run_agent_chat_stream(
+            user_id=current_user["id"],
+            bearer_token=credentials.credentials,
+            user_message=payload.message,
+            session_id=payload.session_id,
+            db=db,
+            fastapi_app=request.app,
+        ),
+        media_type="text/event-stream",
+        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
     )
 
 

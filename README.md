@@ -1,19 +1,20 @@
 # Twiggy Genie
 
-**Twiggy Genie** is an AI-powered food ordering application built with a unified **FastAPI + FastMCP** backend, **MongoDB Atlas**, **Google Gemini AI** (`gemini-3.5-flash-lite`), and a planned **React** frontend.
+**Twiggy Genie** is an AI-powered food ordering application built with a unified **FastAPI + FastMCP** backend, **MongoDB Atlas**, **Google Gemini AI** (`gemini-3.5-flash-lite`), and a responsive **React** frontend (`frontend/`).
 
 ---
 
 ## Project Objective & Tech Stack
 
-- **Objective:** Enable users to discover restaurants, explore dietary-compliant menus, manage carts, preview orders safely, and place/track/cancel food orders either via REST APIs or natural-language conversation with an AI assistant powered by MCP tools—while strictly enforcing dietary, Jain, allergen, budget, and explicit confirmation (`> ₹2,000`) guardrails.
-- **Backend Framework:** FastAPI, Uvicorn, Pydantic v2, `pydantic-settings`
+- **Objective:** Enable users to discover restaurants, explore dietary-compliant menus, manage carts, preview orders safely, and place/track/cancel food orders either via REST APIs, a React web app, or natural-language conversation with an AI assistant powered by MCP tools—while strictly enforcing dietary, Jain, allergen, budget, and explicit confirmation (`> ₹2,000`) guardrails.
+- **Backend Framework:** FastAPI, Uvicorn, Pydantic v2, `pydantic-settings`, Server-Sent Events (SSE)
 - **Database:** MongoDB Atlas (`pymongo[srv]`, transactions + optimistic/atomic concurrency safeguards)
 - **Authentication:** `bcrypt` password hashing + HS256 Bearer JWT (`PyJWT`) with `mcp:tools` scope
 - **MCP Server:** Official `mcp` SDK (`FastMCP`) mounted at `/mcp` via Streamable HTTP inside the same FastAPI app
-- **AI Agent:** Official `google-genai` SDK (`gemini-3.5-flash-lite` default) with native function calling over `/mcp`
-- **Testing & Quality:** `pytest` (isolated `InMemoryDatabase` fixture + live opt-in Gemini & isolated temp-DB Atlas scripts)
-- **Planned Frontend & Hosting:** React SPA on Vercel (future phase) + single-service FastAPI/MCP deployment on Render (**nothing deployed yet**)
+- **AI Agent:** Official `google-genai` SDK (`gemini-3.5-flash-lite` default) with streaming (`POST /api/agent/chat/stream`), native function calling over `/mcp`, and user-scoped preference memory (`agent_memories`)
+- **Frontend:** React 19, Vite 6, React Router, Axios + Fetch SSE streaming, Bootstrap 5 + custom midnight-violet glassmorphism CSS, Lucide React, Framer Motion
+- **Testing & Quality:** `pytest` (`InMemoryDatabase` fixture), headless Chrome E2E (`verify_e2e_browser.mjs`), opt-in live Gemini smoke & M6 evaluators, and isolated temp-DB Atlas verification
+- **Hosting Targets:** Render (unified FastAPI/MCP backend) + Vercel (React SPA) — local development & verification complete; cloud deployment not yet performed
 
 ---
 
@@ -30,8 +31,9 @@
 | **Module 2.6** | Complete | Atomic order placement, conditional cart clearing, simulated status lifecycle (`PLACED → DELIVERED`), cancellation (`PLACED`/`ACCEPTED`), history |
 | **Module 2.7** | Complete | E2E & security tests, real Atlas temp-DB transaction/concurrency checks, deterministic 34-intent backend evaluation |
 | **Module 2.8** | Complete | FastMCP server mounted at `/mcp` (Streamable HTTP + Bearer JWT auth + 8 required MCP tools delegating to shared services) |
-| **Module 2.9** | Complete | Gemini AI agent (`/api/agent/*`) with `MCPToolClient`, prompt-injection wrapping, confirmation gates, `agent_sessions`, 40-intent offline eval, & live Gemini smoke test |
-| **React Frontend (`frontend/`)** | **Not Started** | UI implementation scheduled for upcoming frontend phase; no production deployment performed |
+| **Module 2.9** | Complete | Gemini AI agent (`/api/agent/*`, `/api/agent/chat/stream` SSE) with `MCPToolClient`, prompt-injection wrapping, confirmation gates, `agent_sessions`, `agent_memories` preference memory (`/api/memory`), and M6 evaluator |
+| **Modules 3.1 & 3.2 (React Frontend)** | Complete | 12-route React + Vite app integrated end-to-end with REST APIs, SSE chat streaming + live tool traces + Live Cart panel, live SSE order tracking, and Preference Memory controls |
+| **Evaluation & Challenge Compliance** | Complete | `POST /api/eval/token`, `max_eta` discovery filter, add-to-cart dietary/allergen enforcement, plural allergen normalization, M6 offline/live evaluator, and Atlas + Chrome E2E verification |
 
 ---
 
@@ -57,13 +59,15 @@ All routes except `/`, `/health`, `/health/database`, `/api/auth/register`, and 
 | `POST` | `/api/auth/register` | Public | Create user + profile, return `UserResponse` and JWT (`mcp:tools` scope) |
 | `POST` | `/api/auth/login` | Public | Verify password and issue JWT (`mcp:tools` scope) |
 | `GET` | `/api/auth/me` | Bearer JWT | Return current authenticated user |
+| `POST` | `/api/eval/token` | Public | Create a fresh isolated evaluation user & profile (`diet`, `allergens`, `city`, `budget`) and return `{"token": "..."}` valid for REST and `/mcp` |
 | `GET` / `PUT` / `PATCH` | `/api/profile` | Bearer JWT | Read, replace, or partially update user `diet`, `allergens`, `budget`, `city`, `delivery_address`, `lat`, `lng` |
+| `GET` / `PATCH` / `DELETE` | `/api/memory` | Bearer JWT | View, update, or clear learned AI preference memory (`agent_memories`) |
 
 ### Restaurants & Menus
 
 | Method | Path | Auth | Description |
 | :--- | :--- | :--- | :--- |
-| `GET` | `/api/restaurants` | Public | Search/filter by `q`, `city`, `cuisine`, `min_rating`, `price_band`/`min_price_band`/`max_price_band`, `veg_only`, `is_open`, `lat`/`lng`, `sort_by`, `sort_order`, `page`, `page_size` |
+| `GET` | `/api/restaurants` | Public | Search/filter by `q`, `city`, `cuisine`, `min_rating`, `price_band`/`min_price_band`/`max_price_band`, `veg_only`, `is_open`, `max_eta`, `lat`/`lng`, `sort_by`, `sort_order`, `page`, `page_size` |
 | `GET` | `/api/restaurants/{restaurant_id}` | Public | Restaurant details, prep times (`min`/`max`/`avg`), `accepting_orders`, ETA |
 | `GET` | `/api/restaurants/{restaurant_id}/availability` | Public | Open/closed status, dish counts (`veg`, `jain_friendly`), `unavailable_reason`, ETA |
 | `GET` | `/api/restaurants/{restaurant_id}/menu` | Public | Filter menu by `q`, `veg_type`, `jain_friendly`, `min_price`/`max_price`, spice range, `exclude_allergens`, sorting, pagination |
@@ -76,7 +80,7 @@ All routes except `/`, `/health`, `/health/database`, `/api/auth/register`, and 
 | Method | Path | Auth | Description |
 | :--- | :--- | :--- | :--- |
 | `GET` | `/api/cart` | Bearer JWT | View user-owned cart with recalculated Decimal totals & `version` |
-| `POST` | `/api/cart/items` | Bearer JWT | Add dish (or increment existing quantity up to `50`); rejects unavailable dishes, closed restaurants, and mixed restaurants (`409`) |
+| `POST` | `/api/cart/items` | Bearer JWT | Add dish (or increment existing quantity up to `50`); enforces user diet & declared allergen guardrails (`422`), unavailable/closed checks, and single open restaurant (`409`) |
 | `PATCH` | `/api/cart/items/{dish_id}` | Bearer JWT | Update cart item quantity (`1`–`50`) and recalculate totals |
 | `DELETE` | `/api/cart/items/{dish_id}` | Bearer JWT | Remove dish from cart (`404` if absent) |
 | `DELETE` | `/api/cart` | Bearer JWT | Clear authenticated user's cart |
@@ -92,6 +96,7 @@ All routes except `/`, `/health`, `/health/database`, `/api/auth/register`, and 
 | `GET` | `/api/orders` | Bearer JWT | Paginated user-owned order history (newest first) |
 | `GET` | `/api/orders/{order_id}` | Bearer JWT | Retrieve user-owned order details and status timeline (`403` if owned by another user) |
 | `GET` | `/api/orders/{order_id}/tracking` | Bearer JWT | Retrieve simulated tracking timeline (`PLACED → ACCEPTED → PREPARING → OUT_FOR_DELIVERY → DELIVERED`) |
+| `GET` | `/api/orders/{order_id}/stream` | Bearer JWT | Subscribe to real-time SSE tracking updates (`event: tracking`) until terminal status (`DELIVERED` / `CANCELLED`) |
 | `PATCH` | `/api/orders/{order_id}/status` | Bearer JWT | Advance valid simulated status transitions (`409` on invalid jumps or terminal orders) |
 | `POST` | `/api/orders/{order_id}/cancel` | Bearer JWT | Cancel order when `PLACED` or `ACCEPTED` (`409` once `PREPARING`+ or terminal) |
 
@@ -100,6 +105,7 @@ All routes except `/`, `/health`, `/health/database`, `/api/auth/register`, and 
 | Method | Path | Auth | Description |
 | :--- | :--- | :--- | :--- |
 | `POST` | `/api/agent/chat` | Bearer JWT | Send natural-language message (`message`, optional `session_id`) to `gemini-3.5-flash-lite` orchestrator invoking `/mcp` tools |
+| `POST` | `/api/agent/chat/stream` | Bearer JWT | Stream SSE events (`status`, `tool_start`, `tool_result`, `delta`, `done`, `error`) during a multi-turn Gemini + MCP conversation |
 | `GET` | `/api/agent/sessions` | Bearer JWT | List user-owned conversation sessions |
 | `GET` | `/api/agent/sessions/{session_id}` | Bearer JWT | Retrieve conversation history & tool-call trace (`403` cross-user, `404` missing) |
 | `DELETE` | `/api/agent/sessions/{session_id}` | Bearer JWT | Delete user-owned session (`204 No Content`) |
@@ -112,7 +118,7 @@ FastMCP runs inside `backend/app/main.py` at `/mcp` (Streamable HTTP). Every too
 
 | Tool Name | Key Arguments | Purpose & Guardrails |
 | :--- | :--- | :--- |
-| `search_restaurants` | `q`, `city`, `cuisine`, `min_rating`, `price_band`, `min_price_band`, `max_price_band`, `veg_only`, `is_open`, `lat`, `lng`, `sort_by`, `sort_order`, `page`, `page_size` | Search/filter/paginate restaurants with live ETA & regex-escaped queries |
+| `search_restaurants` | `q`, `city`, `cuisine`, `min_rating`, `price_band`, `min_price_band`, `max_price_band`, `veg_only`, `is_open`, `max_eta`, `lat`, `lng`, `sort_by`, `sort_order`, `page`, `page_size` | Search/filter/paginate restaurants with live ETA & regex-escaped queries |
 | `get_menu` | `restaurant_id`, `q`, `veg_type`, `jain_friendly`, `min_price`, `max_price`, `spice_level`, `min_spice_level`, `max_spice_level`, `exclude_allergens`, `sort_by`, `sort_order`, `page`, `page_size` | Explore restaurant dishes with dietary & allergen filtering |
 | `add_to_cart` | `dish_id`, `quantity` (`1`–`50`), optional `restaurant_id` | Server-priced cart mutation enforcing single open restaurant |
 | `view_cart` | *(none — derived from JWT)* | Return current cart line items, totals, and `version` |
@@ -163,21 +169,21 @@ Twiggy Genie separates isolated offline verification from live external service 
 
 | Check Type | Command | What It Verifies & Latest Verified Result |
 | :--- | :--- | :--- |
-| **Automated Backend Suite** *(Isolated `InMemoryDatabase`)* | `.\.venv\Scripts\python.exe -m pytest backend\tests -v` | Auth/profiles (`test_auth_and_profile.py`), restaurants (`test_restaurants.py`), menus (`test_menu.py`), carts (`test_cart.py`), preview (`test_order_preview.py`), orders/transactions/rollbacks (`test_orders.py`), E2E & security (`test_end_to_end_and_security.py`), MCP Streamable HTTP (`test_mcp_server.py`), and scripted Gemini agent (`test_agent.py`). Latest result: **`77 passed, 1 skipped`** (`1` `StarletteDeprecationWarning`). |
-| **Live Gemini Smoke Test** *(Opt-in external API + `InMemoryDatabase`)* | `$env:RUN_LIVE_GEMINI_TESTS="1"; .\.venv\Scripts\python.exe -m pytest backend\tests\test_agent.py -k live_gemini_smoke -v` | Exercises real `generativelanguage.googleapis.com` (`gemini-3.5-flash-lite`), Bearer JWT auth, and `/mcp` tool discovery without placing any real order. Latest result: **`1 passed, 9 deselected`**. |
+| **Automated Backend Suite** *(Isolated `InMemoryDatabase`)* | `.\.venv\Scripts\python.exe -m pytest backend\tests -v` | Covers auth/eval token, profiles/memory, restaurants (`max_eta`), menus, cart diet/allergen guardrails, order preview/placement/transactions/SSE, E2E & security, CORS, `/mcp`, and Gemini agent/streaming. Latest result: **`91 passed, 1 skipped`** (`1` `StarletteDeprecationWarning`). |
+| **Live Gemini Smoke Test** *(Opt-in external API + `InMemoryDatabase`)* | `$env:RUN_LIVE_GEMINI_TESTS="1"; .\.venv\Scripts\python.exe -m pytest backend\tests\test_agent.py -k live_gemini_smoke -v` | Exercises real `generativelanguage.googleapis.com` (`gemini-3.5-flash-lite`), Bearer JWT auth, and `/mcp` tool discovery without placing any real order. Latest result: **`1 passed, 11 deselected`**. |
 | **Backend Guardrail Evaluator** *(Offline REST + `InMemoryDatabase`)* | `.\.venv\Scripts\python.exe backend\scripts\evaluate_backend_intents.py` | Evaluates deterministic backend/service guardrails against `intents.json`: **`34/34` (`100.0%`) backend-evaluated intents passed**, **`6` clarification intents** separated for the agent evaluator. |
-| **Offline Agent Evaluator** *(Scripted Gemini double + live `/mcp` + `InMemoryDatabase`)* | `.\.venv\Scripts\python.exe backend\scripts\evaluate_agent.py` | Tests full `/api/agent/chat` + `/mcp` + guardrail pipeline across all `40` intents using a deterministic offline Gemini double (not a measure of live LLM NLU accuracy): **`40/40` (`100.0%`) passed, `6/6` clarification checks, `40/40` guardrails, `114/114` MCP tool calls**. |
-| **Isolated MongoDB Atlas Check** *(Temp DB created & dropped)* | `.\.venv\Scripts\python.exe backend\scripts\verify_atlas_integration.py` | Non-destructive verification of real Atlas indexes, unique constraints, replica-set transactions, and concurrent race prevention against a temporary database (never alters production `twiggy_genie`). |
+| **M6 Agent Evaluator (Offline & `--live`)** *(Exercises `POST /api/eval/token` + `/api/agent/chat` + `/mcp`)* | `.\.venv\Scripts\python.exe backend\scripts\evaluate_agent.py` *(or `--live --limit 5`)* | Offline across `40` intents: **`40/40` (`100.0%`) Task Success, `0/40` (`0.0%`) Constraint Violations, `6/6` clarification, `2.85` avg tool calls (`114/114`)**. Live `--live --limit 5` sample (`gemini-3.5-flash-lite`): **`2/5` (`40.0%`) Task Success, `1/5` (`20.0%`) Constraint Violation (`302 > 300` incl. ₹30 delivery), `1/5` upstream `503`, `4.00` avg tool calls (`20/20`), `121,328` prompt / `1,031` completion tokens (`$0.012545`)**. |
+| **Isolated MongoDB Atlas Check** *(Temp DB created & dropped)* | `.\.venv\Scripts\python.exe backend\scripts\verify_atlas_integration.py` | Non-destructive verification of real Atlas indexes, unique constraints, replica-set transactions, and concurrent race prevention against a temporary database (`7/7` passed; production `twiggy_genie` untouched: `120` restaurants, `3,000` dishes). |
+| **Frontend Production Build & Headless Chrome E2E** | `cd frontend; npm run build` | Vite bundle built cleanly (`✓ 2035 modules`, `10.26s`). Full-stack Chrome E2E passed all workflows (Auth, Discovery, Cart, StrictMode-safe OrderPreview, OrderPlacement, SSE Tracking/Cancel, Streaming Gemini AI Chat + MCP + Live Cart panel, Profile Memory, Cross-user isolation, `375×812` mobile overflow=`false`, `0` console/runtime errors). |
 
 ---
 
 ## Known Limitations
 
-- **Frontend Not Built Yet:** `frontend/` is a Phase 1 placeholder; React UI work has not started.
-- **Not Deployed:** Neither Render (backend/MCP) nor Vercel (frontend) deployment has been performed.
-- **Simulated Order Tracking:** Order status updates use persisted database transitions (`simulated_tracking: true`), not real courier GPS telemetry.
+- **Not Deployed Yet:** Neither Render (backend/MCP) nor Vercel (frontend) cloud deployment has been performed yet; everything has been verified locally and against MongoDB Atlas.
+- **Simulated Order Tracking:** Order status updates use persisted database transitions pushed via SSE (`simulated_tracking: true`), not real courier GPS telemetry.
 - **No Payments / Refunds:** Checkout confirmations authorize simulated orders; payment gateways and refund processing are not implemented (`refund_supported: false`).
-- **Offline Evaluator Scope:** `evaluate_agent.py` uses scripted deterministic model responses to verify end-to-end tool wiring, clarification routing, and programmatic guardrails reproducibly; live Gemini model quality is smoke-tested separately via `test_agent_live_gemini_smoke`.
+- **Live LLM Variability:** Live Gemini (`gemini-3.5-flash-lite`) occasionally exhibits upstream `503` capacity spikes (mitigated with 3-attempt backoff retries) and may under-account for the ₹30 delivery fee on in-chat natural-language spend caps unless set in `profile.budget`.
 
 ---
 

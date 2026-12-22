@@ -16,6 +16,7 @@ import { ActionButton, GlassCard } from "../components/common/UIComponents";
 import {
   cancelOrder,
   getOrderTracking,
+  streamOrderTracking,
   updateOrderStatus,
 } from "../services/orderService";
 import { normalizeApiError } from "../services/api";
@@ -63,7 +64,19 @@ export default function OrderTracking() {
 
   useEffect(() => {
     loadTracking();
-  }, [loadTracking]);
+    const controller = new AbortController();
+    streamOrderTracking(
+      orderId,
+      (eventName, data) => {
+        if (eventName === "tracking" && data) {
+          setOrder(data);
+          setLoading(false);
+        }
+      },
+      controller.signal
+    ).catch(() => {});
+    return () => controller.abort();
+  }, [loadTracking, orderId]);
 
   const handleAdvanceStatus = async () => {
     if (!order || actionBusy) return;

@@ -97,4 +97,81 @@ export async function getHealthStatus() {
   return data;
 }
 
+export async function streamSseRequest(path, { method = "POST", body, signal } = {}, onEvent) {
+  const token = getStoredToken();
+  const headers = { Accept: "text/event-stream" };
+  if (body !== undefined) {
+    headers["Content-Type"] = "application/json";
+  }
+  if (token) {
+    headers.Authorization = `Bearer ${token}`;
+  }
+
+  const response = await fetch(`${API_BASE_URL}${path}`, {
+    method,
+    headers,
+    body: body !== undefined ? JSON.stringify(body) : undefined,
+    signal,
+  });
+
+  if (response.status === 401 && token) {
+    setStoredToken(null);
+    if (typeof unauthorizedListener === "function") {
+      unauthorizedListener("Your session expired or is invalid. Please sign in again.");
+    }
+  }
+
+  if (!response.ok) {
+    let message = `Request failed (${response.status})`;
+    try {
+      const errJson = await response.json();
+      if (typeof errJson?.detail === "string") message = errJson.detail;
+    } catch {
+      // Ignore parse failures on non-JSON errors
+    }
+    throw new Error(message);
+  }
+
+  if (!response.body) {
+    return;
+  }
+
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder("utf-8");
+  let buffer = "";
+
+  const dispatchBlock = (block) => {
+    const trimmed = block.trim();
+    if (!trimmed || trimmed.startsWith(":")) return;
+    let eventName = "message";
+    const dataLines = [];
+    for (const line of trimmed.split(/\r?\n/)) {
+      if (line.startsWith("event:")) {
+        eventName = line.slice(6).trim();
+      } else if (line.startsWith("data:")) {
+        dataLines.push(line.slice(5).trim());
+      }
+    }
+    if (dataLines.length > 0 && typeof onEvent === "function") {
+      try {
+        onEvent(eventName, JSON.parse(dataLines.join("\n")));
+      } catch {
+        onEvent(eventName, dataLines.join("\n"));
+      }
+    }
+  };
+
+  while (true) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    buffer += decoder.decode(value, { stream: true });
+    const parts = buffer.split(/\r?\n\r?\n/);
+    buffer = parts.pop() || "";
+    parts.forEach(dispatchBlock);
+  }
+  if (buffer.trim()) {
+    dispatchBlock(buffer);
+  }
+}
+
 export default api;

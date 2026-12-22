@@ -6,7 +6,7 @@ from typing import List, Optional
 
 from pydantic import BaseModel, Field, field_validator
 
-from app.schemas.profile import DietType, normalize_allergens
+from app.schemas.profile import DietType, _clean_optional_text, normalize_allergens
 
 _EMAIL_PATTERN = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
 
@@ -77,3 +77,31 @@ class TokenResponse(BaseModel):
     token_type: str = "bearer"
     expires_in: int
     user: UserResponse
+
+
+class EvalTokenRequest(BaseModel):
+    """Request payload for creating an isolated evaluation user and MCP bearer token."""
+
+    diet: DietType = "veg"
+    allergens: List[str] = Field(default_factory=list)
+    budget: Optional[float] = Field(default=None, gt=0)
+    city: Optional[str] = Field(default=None, max_length=100)
+    delivery_address: Optional[str] = Field(default=None, max_length=300)
+    lat: Optional[float] = Field(default=None, ge=-90.0, le=90.0)
+    lng: Optional[float] = Field(default=None, ge=-180.0, le=180.0)
+
+    @field_validator("allergens")
+    @classmethod
+    def clean_allergens(cls, v: List[str]) -> List[str]:
+        return normalize_allergens(v)
+
+    @field_validator("city", "delivery_address")
+    @classmethod
+    def clean_text_fields(cls, v: Optional[str]) -> Optional[str]:
+        return _clean_optional_text(v)
+
+
+class EvalTokenResponse(BaseModel):
+    """Response containing a scoped Bearer JWT token for REST and MCP access."""
+
+    token: str

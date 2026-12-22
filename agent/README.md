@@ -13,11 +13,12 @@ The Gemini AI conversational ordering agent is implemented inside the unified ba
 
 | Component | File | Responsibility |
 | :--- | :--- | :--- |
-| **Orchestrator** | [`orchestrator.py`](../backend/app/agent/orchestrator.py) | `run_agent_chat()` loads user profile & session history, converts `/mcp` tool schemas to `types.FunctionDeclaration`, executes Gemini `generate_content` tool loop, enforces guardrails, saves turn, and handles errors safely (`429` / `503`). |
+| **Orchestrator** | [`orchestrator.py`](../backend/app/agent/orchestrator.py) | `run_agent_chat()` & `run_agent_chat_stream()` load user profile, advisory `agent_memories`, & session history, map `/mcp` schemas to `types.FunctionDeclaration`, stream Gemini responses + MCP tool traces, enforce guardrails, retry transient `5xx` errors, and persist turns. |
 | **MCP Client** | [`mcp_client.py`](../backend/app/agent/mcp_client.py) | `MCPToolClient` opens an authenticated Streamable HTTP `ClientSession` against `/mcp` using `httpx.ASGITransport(app=app)` and forwards the caller's Bearer JWT without exposing it to Gemini or persisting it. |
 | **Guardrails** | [`guardrails.py`](../backend/app/agent/guardrails.py) | `build_system_instruction()`, `is_explicit_order_confirmation()`, `validate_place_order_guardrail()`, `sanitize_untrusted_text()`, and `wrap_tool_output_for_model()`. |
 | **Session Service** | [`agent_session_service.py`](../backend/app/services/agent_session_service.py) | User-scoped persistence in MongoDB collection `agent_sessions` (`session_id` unique index, `user_id` index, max `40` retained messages, pending confirmation tracking). |
-| **REST Router** | [`api/agent.py`](../backend/app/api/agent.py) | Authenticated `/api/agent/*` endpoints forwarding validated `current_user["id"]` and Bearer token to `run_agent_chat()`. |
+| **REST Router** | [`api/agent.py`](../backend/app/api/agent.py) | Authenticated `/api/agent/*` endpoints forwarding validated `current_user["id"]` and Bearer token to `run_agent_chat()` and `run_agent_chat_stream()`. |
+| **Memory Service** | [`memory_service.py`](../backend/app/services/memory_service.py) | User-scoped `agent_memories` persistence (`/api/memory`), learning cuisines/dishes/spice softly from orders & notes without overriding explicit prompt constraints or strict dietary/allergen guardrails. |
 
 ### How Tool Declarations & Context Work
 
@@ -39,6 +40,7 @@ The Gemini AI conversational ordering agent is implemented inside the unified ba
 | Method | Endpoint | Auth | Purpose |
 | :--- | :--- | :--- | :--- |
 | `POST` | `/api/agent/chat` | Bearer JWT | Run one conversational turn (`message`, optional `session_id`) -> returns `AgentChatResponse` with `reply`, `tools_called`, `requires_confirmation`, `pending_confirmation_id`, `clarification_requested`. |
+| `POST` | `/api/agent/chat/stream` | Bearer JWT | Stream SSE events (`status`, `tool_start`, `tool_result`, `delta`, `done`, `error`) during a conversational turn. |
 | `GET` | `/api/agent/sessions` | Bearer JWT | List all conversation sessions belonging strictly to the authenticated user. |
 | `GET` | `/api/agent/sessions/{session_id}` | Bearer JWT | Retrieve message history and tool traces for one user-owned session (`403` if another user, `404` if missing). |
 | `DELETE` | `/api/agent/sessions/{session_id}` | Bearer JWT | Delete one user-owned conversation session (`204 No Content`). |

@@ -247,18 +247,21 @@ def test_dietary_allergen_and_missing_allergen_guardrails_preserve_cart(client, 
     assert len(client.get("/api/cart", headers=h_veg).json()["items"]) == 1
 
     # Jain violation (D0001 is veg but jain_friendly=False)
-    _uid_j, h_jain = _register_user(client, "jain_guard@example.com", diet="jain")
+    _uid_j, h_jain = _register_user(client, "jain_guard@example.com", diet="veg")
     client.post("/api/cart/items", headers=h_jain, json={"dish_id": "D0001", "quantity": 1})
+    client.patch("/api/profile", headers=h_jain, json={"diet": "jain"})
     jain_fail = client.post("/api/orders/preview", headers=h_jain)
     assert jain_fail.status_code == 422
     assert "jain" in jain_fail.json()["detail"].lower()
     assert len(client.get("/api/cart", headers=h_jain).json()["items"]) == 1
 
-    # Allergen violation (peanut)
+    # Allergen violation (peanut): blocked on direct add AND caught on preview after profile update
     _uid_a, h_all = _register_user(
-        client, "allergen_guard@example.com", diet="veg", allergens=["peanut"]
+        client, "allergen_guard@example.com", diet="veg", allergens=[]
     )
     client.post("/api/cart/items", headers=h_all, json={"dish_id": "D0004", "quantity": 1})
+    client.patch("/api/profile", headers=h_all, json={"allergens": ["peanut"]})
+    assert client.post("/api/cart/items", headers=h_all, json={"dish_id": "D0004", "quantity": 1}).status_code == 422
     all_fail = client.post("/api/orders/preview", headers=h_all)
     assert all_fail.status_code == 422
     assert "peanut" in all_fail.json()["detail"].lower()
@@ -266,9 +269,11 @@ def test_dietary_allergen_and_missing_allergen_guardrails_preserve_cart(client, 
 
     # Missing allergen data rejected conservatively when user has allergen restrictions
     _uid_m, h_miss = _register_user(
-        client, "missing_all@example.com", diet="veg", allergens=["dairy"]
+        client, "missing_all@example.com", diet="veg", allergens=[]
     )
     client.post("/api/cart/items", headers=h_miss, json={"dish_id": "D0006", "quantity": 1})
+    client.patch("/api/profile", headers=h_miss, json={"allergens": ["dairy"]})
+    assert client.post("/api/cart/items", headers=h_miss, json={"dish_id": "D0006", "quantity": 1}).status_code == 422
     miss_fail = client.post("/api/orders/preview", headers=h_miss)
     assert miss_fail.status_code == 422
     assert "missing or uncertain" in miss_fail.json()["detail"].lower()

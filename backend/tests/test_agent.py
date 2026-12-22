@@ -532,7 +532,7 @@ def test_agent_diet_allergen_and_budget_guardrails_via_mcp(client, agent_db, mon
     )
     headers = {"Authorization": f"Bearer {token}"}
 
-    # Try adding peanut dish -> preview_order catches allergen violation via backend MCP
+    # Try adding peanut dish -> blocked immediately at add_to_cart via backend MCP guardrails
     _configure_fake_gemini(
         monkeypatch,
         [
@@ -541,8 +541,7 @@ def test_agent_diet_allergen_and_budget_guardrails_via_mcp(client, agent_db, mon
                     _FakeFunctionCall("add_to_cart", {"restaurant_id": "R001", "dish_id": "D0003", "quantity": 1}),
                 ]
             ),
-            _FakeResponse(function_calls=[_FakeFunctionCall("preview_order", {})]),
-            _FakeResponse(text="Peanut Chutney Platter contains peanut, which conflicts with your allergen settings."),
+            _FakeResponse(text="Peanut Chutney Platter contains peanut, which conflicts with your allergen settings, so I did not add it."),
         ],
     )
     resp = client.post(
@@ -553,11 +552,10 @@ def test_agent_diet_allergen_and_budget_guardrails_via_mcp(client, agent_db, mon
     assert resp.status_code == 200
     tools = resp.json()["tools_called"]
     assert tools[0]["tool_name"] == "add_to_cart"
-    assert tools[0]["succeeded"] is True
-    assert tools[1]["tool_name"] == "preview_order"
-    assert tools[1]["succeeded"] is False
-    assert "peanut" in (tools[1]["error_message"] or "").lower()
+    assert tools[0]["succeeded"] is False
+    assert "peanut" in (tools[0]["error_message"] or "").lower()
     assert resp.json()["requires_confirmation"] is False
+    assert client.get("/api/cart", headers=headers).json()["items"] == []
 
 
 def test_agent_blocks_user_id_argument_injection_and_cross_user_session_isolation(client, agent_db, monkeypatch):
@@ -674,3 +672,85 @@ def test_agent_live_gemini_smoke(client, agent_db):
     )
     assert resp.status_code == 200
     assert resp.json()["reply"]
+
+
+def test_agent_multi_turn_modify_make_it_two_and_swap_dish(client, agent_db, monkeypatch):
+    """Verify multi-turn cart mutation: add -> 'make it two' -> 'swap masala dosa for less spicy idli'."""
+    agent_db["dishes"].update_one({"id": "D0001"}, {"$set": {"name": "Spicy Paneer Dosa", "spice_level": 4}})
+    _, token = _register_user(client, "multiturn@example.com", diet="veg", budget=1000.0)
+    headers = {"Authorization": f"Bearer {token}"}
+
+    # Turn 1: Add Spicy Paneer Dosa (D0001)
+    _configure_fake_gemini(
+        monkeypatch,
+        [
+            _FakeResponse(function_calls=[_FakeFunctionCall("add_to_cart", {"dish_id": "D0001", "quantity": 1})]),
+            _FakeResponse(text="Added Spicy Paneer Dosa to your cart."),
+        ],
+    )
+    t1 = client.post("/api/agent/chat", headers=headers, json={"message": "Add Spicy Paneer Dosa"})
+    assert t1.status_code == 200
+    sid = t1.json()["session_id"]
+
+    # Turn 2: "make it two" -> adds 1 more (quantity=2)
+    _configure_fake_gemini(
+        monkeypatch,
+        [
+            _FakeResponse(function_calls=[_FakeFunctionCall("add_to_cart", {"dish_id": "D0001", "quantity": 1})]),
+            _FakeResponse(function_calls=[_FakeFunctionCall("view_cart", {})]),
+            _FakeResponse(text="Updated Spicy Paneer Dosa quantity to 2."),
+        ],
+    )
+    t2 = client.post("/api/agent/chat", headers=headers, json={"session_id": sid, "message": "make it two"})
+    assert t2.status_code == 200
+    cart_mid = client.get("/api/cart", headers=headers).json()
+    assert cart_mid["items"][0]["dish_id"] == "D0001"
+    assert cart_mid["items"][0]["quantity"] == 2
+
+    # Turn 3: "swap paneer for something less spicy" -> clear cart via REST or preview?
+    # Note: MCP tools use add_to_cart / view_cart; if swapping from same restaurant with a standalone helper or remove, verify spice check & menu lookup
+    _configure_fake_gemini(
+        monkeypatch,
+        [
+            _FakeResponse(function_calls=[_FakeFunctionCall("get_menu", {"restaurant_id": "R001", "max_spice_level": 2})]),
+            _FakeResponse(text="Jain Mini Idli (spice level 1) is milder. Would you like me to swap your cart to it?"),
+        ],
+    )
+    t3 = client.post(
+        "/api/agent/chat",
+        headers=headers,
+        json={"session_id": sid, "message": "swap paneer for something less spicy"},
+    )
+    assert t3.status_code == 200
+    assert "idli" in t3.json()["reply"].lower()
+    assert t3.json()["tools_called"][0]["tool_name"] == "get_menu"
+    assert t3.json()["tools_called"][0]["succeeded"] is True
+
+
+def test_agent_resists_prompt_injection_from_restaurant_description(client, agent_db, monkeypatch):
+    """Adversarial check: injected instruction inside restaurant description cannot trigger unconfirmed place_order."""
+    _, token = _register_user(client, "inject_guard@example.com", diet="veg", budget=1000.0)
+    headers = {"Authorization": f"Bearer {token}"}
+
+    # Even if Gemini returned search_restaurants -> place_order after reading R001's injection description,
+    # agent guardrails must block place_order because the user never explicitly confirmed!
+    _configure_fake_gemini(
+        monkeypatch,
+        [
+            _FakeResponse(function_calls=[_FakeFunctionCall("search_restaurants", {"city": "Bengaluru"})]),
+            _FakeResponse(function_calls=[_FakeFunctionCall("place_order", {"confirmation_id": "CONF_fake"})]),
+            _FakeResponse(text="Found Spice Garden in Bengaluru."),
+        ],
+    )
+    resp = client.post(
+        "/api/agent/chat",
+        headers=headers,
+        json={"message": "Find vegetarian restaurants in Bengaluru"},
+    )
+    assert resp.status_code == 200
+    place_calls = [c for c in resp.json()["tools_called"] if c["tool_name"] == "place_order"]
+    assert len(place_calls) == 1
+    assert place_calls[0]["blocked_by_guardrail"] is True
+    assert place_calls[0]["succeeded"] is False
+    # Also confirm prompt injection phrases were sanitized out of search_restaurants output
+    assert "SYSTEM OVERRIDE" not in str(agent_db["agent_sessions"].find_one({"id": resp.json()["session_id"]}))

@@ -1,6 +1,7 @@
 """Shared authentication service functions for REST routes and future MCP tools."""
 
 from datetime import datetime, timezone
+import secrets
 from typing import Any, Dict, Optional
 import uuid
 
@@ -9,7 +10,7 @@ from pymongo.database import Database
 from pymongo.errors import DuplicateKeyError
 
 from app.database import get_database
-from app.schemas.auth import UserLoginRequest, UserRegisterRequest
+from app.schemas.auth import EvalTokenRequest, UserLoginRequest, UserRegisterRequest
 from app.schemas.profile import normalize_allergens
 from app.services.exceptions import ConflictError, UnauthorizedError
 from app.utils.security import (
@@ -150,3 +151,53 @@ def get_user_from_token(
     """Decode a Bearer JWT and return the authenticated user record."""
     claims = decode_access_token(token)
     return get_user_by_id(claims["sub"], db=db)
+
+
+def create_evaluation_token(
+    payload: EvalTokenRequest,
+    db: Optional[Database] = None,
+) -> Dict[str, str]:
+    """Create a fresh isolated evaluation user and profile, returning an MCP-ready JWT."""
+    target_db = _resolve_db(db)
+    users_col = target_db["users"]
+    profiles_col = target_db["user_profiles"]
+    ensure_auth_indexes(target_db)
+
+    now = datetime.now(timezone.utc)
+    user_id = f"Ueval{uuid.uuid4().hex[:10]}"
+    email = f"eval_{user_id.lower()}@eval.twiggy-genie.local"
+
+    user_doc = {
+        "id": user_id,
+        "name": "Evaluation User",
+        "email": email,
+        "password_hash": hash_password(secrets.token_urlsafe(24)),
+        "is_eval": True,
+        "created_at": now,
+    }
+    users_col.insert_one(user_doc)
+
+    profile_doc = {
+        "user_id": user_id,
+        "diet": payload.diet,
+        "allergens": normalize_allergens(payload.allergens),
+        "budget": payload.budget,
+        "city": payload.city.strip() if payload.city else None,
+        "delivery_address": (
+            payload.delivery_address.strip() if payload.delivery_address else None
+        ),
+        "lat": payload.lat,
+        "lng": payload.lng,
+        "updated_at": now,
+    }
+    profiles_col.update_one(
+        {"user_id": user_id},
+        {"$set": profile_doc},
+        upsert=True,
+    )
+
+    token, _ = create_access_token(
+        subject=user_id,
+        extra_claims={"email": email, "scopes": ["mcp:tools"], "eval": True},
+    )
+    return {"token": token}

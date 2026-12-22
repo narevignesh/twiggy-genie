@@ -1,6 +1,6 @@
 # Twiggy Genie — System Architecture
 
-> **Status Notice:** Phase 1 (scaffolding, MongoDB Atlas connection, dataset import, health checks) and Phase 2 Modules 2.1–2.9 (authentication & user profiles, restaurant APIs, menu & dish APIs, cart management, order preview & confirmation, order placement/tracking/cancellation/history, backend testing/validation, `/mcp` Streamable HTTP server, and Gemini AI conversational agent) are implemented in `backend/`. **The React frontend (`frontend/`) is not yet started, and no services are deployed yet.**
+> **Status Notice:** All core backend modules (`Phase 1`, `Modules 2.1–2.9`, `/api/eval/token`, `max_eta`, add-to-cart safety guardrails, SSE agent streaming, preference memory, and live order tracking SSE) and the 12-route **React frontend** (`frontend/`) are implemented and verified locally + against MongoDB Atlas. Cloud deployment (Render + Vercel) is not yet performed.
 
 ---
 
@@ -11,7 +11,7 @@ All backend capabilities—REST APIs, Streamable HTTP MCP server (`/mcp`), Gemin
 ```mermaid
 flowchart TD
     UserClient["User / External MCP Client"]
-    FutureUI["Future React Frontend (Vercel - Not Started)"]
+    FutureUI["React SPA (frontend/)"]
     FastAPIApp["Single FastAPI Application (backend/app/main.py)"]
     REST["REST APIs (backend/app/api/)"]
     MCP["MCP Server at /mcp (backend/app/mcp/)"]
@@ -20,7 +20,7 @@ flowchart TD
     GeminiAPI["Google Gemini API (gemini-3.5-flash-lite)"]
     MongoDB["MongoDB Atlas (Database: twiggy_genie)"]
 
-    FutureUI -.->|"Planned HTTPS/JSON"| FastAPIApp
+    FutureUI -->|"HTTPS JSON + SSE"| FastAPIApp
     UserClient -->|"HTTPS + Bearer JWT"| FastAPIApp
     FastAPIApp --> REST
     FastAPIApp --> MCP
@@ -89,12 +89,14 @@ sequenceDiagram
 - **Health endpoints:** `/`, `/health`, `/health/database`.
 - **REST routers (`backend/app/api/`):**
   - `auth.py`: `/api/auth/register`, `/api/auth/login`, `/api/auth/me`
+  - `eval.py`: `/api/eval/token`
   - `profile.py`: `/api/profile` (`GET`, `PUT`, `PATCH`)
-  - `restaurants.py`: `/api/restaurants`, `/api/restaurants/{restaurant_id}`, `/api/restaurants/{restaurant_id}/availability`
+  - `memory.py`: `/api/memory` (`GET`, `PATCH`, `DELETE`)
+  - `restaurants.py`: `/api/restaurants` (incl. `max_eta`), `/api/restaurants/{restaurant_id}`, `/api/restaurants/{restaurant_id}/availability`
   - `menu.py`: `/api/restaurants/{restaurant_id}/menu`, `/api/dishes/{dish_id}`
   - `cart.py`: `/api/cart`, `/api/cart/items`, `/api/cart/items/{dish_id}`
-  - `orders.py`: `/api/orders/preview`, `/api/orders`, `/api/orders/{order_id}`, `/api/orders/{order_id}/tracking`, `/api/orders/{order_id}/status`, `/api/orders/{order_id}/cancel`
-  - `agent.py`: `/api/agent/chat`, `/api/agent/sessions`, `/api/agent/sessions/{session_id}`
+  - `orders.py`: `/api/orders/preview`, `/api/orders`, `/api/orders/{order_id}`, `/api/orders/{order_id}/tracking`, `/api/orders/{order_id}/stream` (SSE), `/api/orders/{order_id}/status`, `/api/orders/{order_id}/cancel`
+  - `agent.py`: `/api/agent/chat`, `/api/agent/chat/stream` (SSE), `/api/agent/sessions`, `/api/agent/sessions/{session_id}`
 - **Domain exception handler:** Maps shared `ServiceError` subclasses (`401`, `403`, `404`, `409`, `422`, `429`, `503`) cleanly to JSON without leaking database URIs, keys, or stack traces.
 - **MCP mount:** Mounts `/mcp` (`_DynamicMCPASGIApp`) after all REST routers.
 
@@ -109,7 +111,7 @@ sequenceDiagram
 Both REST handlers (`backend/app/api/`) and MCP tools (`backend/app/mcp/server.py`) delegate exclusively to shared service modules (`auth_service.py`, `profile_service.py`, `restaurant_service.py`, `menu_service.py`, `cart_service.py`, `order_service.py`, `agent_session_service.py`):
 - **Restaurants (`restaurant_service.py`):** Regex-escaped keyword search, multi-filter discovery, veg/Jain counts from `dishes`, average dish `prep_minutes` (default `20`), and Haversine ETA (`travel_minutes = max(5, round((distance_km / 25.0) * 60 + 5))` when coordinates provided; `15` min `default_estimate` otherwise).
 - **Menus (`menu_service.py`):** Dish lookup, parent restaurant status, veg/Jain/price/spice/allergen-exclusion filtering.
-- **Carts (`cart_service.py`):** One cart per user, single open restaurant enforcement (`409` on cross-restaurant add), live dish prices via `Decimal` (`ROUND_HALF_UP`), configurable delivery fee (`DELIVERY_FEE_INR=30.0`, free above `FREE_DELIVERY_THRESHOLD_INR=500.0`), and optimistic locking via `version` increment.
+- **Carts (`cart_service.py`):** One cart per user, single open restaurant enforcement (`409` on cross-restaurant add), add/update-time dietary and allergen guardrail enforcement (`validate_dish_diet_and_allergens`, `422`), live dish prices via `Decimal` (`ROUND_HALF_UP`), configurable delivery fee (`DELIVERY_FEE_INR=30.0`, free above `FREE_DELIVERY_THRESHOLD_INR=500.0`), and optimistic locking via `version` increment.
 - **Orders (`order_service.py`):**
   - Preview validates open restaurant, available dishes, diet (`veg`, `egg`, `nonveg`, `jain`), conservative allergen checks (missing `allergens` blocks restricted users), configured budget, SHA-256 `snapshot_hash`, and `10`-minute expiring single-use `confirmation_id`.
   - Placement requires valid unexpired confirmation (`explicit_confirmed=True` if `grand_total > 2000.00`), atomically transitions `status` from `pending` to `used` via `find_one_and_update`, inserts an immutable `orders` snapshot + initial `order_status_history` event, and clears the cart only if `id`, `user_id`, and `version` match.
@@ -122,7 +124,8 @@ Both REST handlers (`backend/app/api/`) and MCP tools (`backend/app/mcp/server.p
 
 ### 5. Gemini AI Agent (`backend/app/agent/`)
 - **`mcp_client.py` (`MCPToolClient`):** Opens an authenticated Streamable HTTP `ClientSession` against `/mcp` (`httpx.ASGITransport`), forwarding the caller's Bearer JWT in-memory for the turn without saving or passing the JWT to Gemini.
-- **`orchestrator.py` (`run_agent_chat`):** Uses `google-genai` (`client.aio.models.generate_content`) with `gemini-3.5-flash-lite`, system instructions seeded with user profile constraints, up to `20` messages of session history (`agent_sessions`, max `40` messages persisted per session), and a tool-call loop bounded by `AGENT_MAX_TOOL_ITERATIONS` (`8`). Defers `AgentServiceError` past `MCPToolClient.__aexit__` so `anyio` task group exit does not mask HTTP `429` / `503` errors inside `ExceptionGroup`.
+- **`orchestrator.py` (`run_agent_chat`, `run_agent_chat_stream`):** Uses `google-genai` (`generate_content` / `generate_content_stream`) with `gemini-3.5-flash-lite` and transient `5xx` retry backoff, loads user profile + advisory preference memory (`agent_memories`), retains up to `20` messages of session history (`agent_sessions`), streams SSE events (`status`, `tool_start`, `tool_result`, `delta`, `done`, `error`), and bounds tool loops by `AGENT_MAX_TOOL_ITERATIONS` (`8`).
+- **`memory_service.py`:** Learns soft cuisine, dish, restaurant, and spice preferences from placed orders and explicit chat notes into `agent_memories` (viewable/editable/clearable via `/api/memory`; never overrides explicit prompt instructions or strict profile constraints).
 - **`guardrails.py`:** Enforces prior-turn `preview_order`, explicit confirmation wording (`is_explicit_order_confirmation`), high-value `explicit_confirmed` check (`> ₹2,000`), `user_id` argument rejection, and catalog prompt-injection sanitization/wrapping.
 
 ---
@@ -142,6 +145,7 @@ MongoDB Atlas database `twiggy_genie` contains **9 collections** (8 seeded/prepa
 | `orders` | `id`, `confirmation_id` -> `order_confirmations`, `user_id`, `restaurant_id`, `items`, `totals`, `status`, `simulated_tracking`, `refund_supported` | `uq_order_id` (`id` unique), `uq_order_confirmation_id` (`confirmation_id` unique), `idx_order_user_id` (`user_id`) |
 | `order_status_history` | `order_id` -> `orders.id`, `from_status`, `to_status`, `note`, `changed_by`, `changed_at` | `idx_history_order_id` (`order_id`) |
 | `agent_sessions` | `session_id`, `user_id`, `messages` (no JWTs/secrets), `pending_confirmation`, `created_at`, `updated_at` | `uq_agent_session_id` (`session_id` unique), `idx_agent_session_user_id` (`user_id`) |
+| `agent_memories` | `user_id`, `favorite_cuisines`, `preferred_spice_max`, `favorite_dishes`, `recent_restaurants`, `custom_notes`, `total_orders_learned` | `uq_memory_user_id` (`user_id` unique) |
 
 ---
 

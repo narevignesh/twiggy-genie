@@ -258,6 +258,7 @@ def list_restaurants(
     max_price_band: Optional[int] = None,
     veg_only: Optional[bool] = None,
     is_open: Optional[bool] = None,
+    max_eta: Optional[int] = None,
     user_lat: Optional[float] = None,
     user_lng: Optional[float] = None,
     sort_by: SortField = "rating",
@@ -268,6 +269,8 @@ def list_restaurants(
 ) -> Dict[str, Any]:
     """Search, filter, sort, and paginate restaurants with veg availability and ETA."""
     validate_coordinates(user_lat, user_lng)
+    if max_eta is not None and max_eta < 1:
+        raise ValidationServiceError("'max_eta' must be at least 1 minute.")
 
     if (
         min_price_band is not None
@@ -328,7 +331,10 @@ def list_restaurants(
             continue
         if veg_only is False and stats["has_veg"]:
             continue
-        enriched.append(_build_restaurant_summary(doc, stats, user_lat, user_lng))
+        summary = _build_restaurant_summary(doc, stats, user_lat, user_lng)
+        if max_eta is not None and summary["eta"]["eta_minutes"] > max_eta:
+            continue
+        enriched.append(summary)
 
     reverse = sort_order == "desc"
     if sort_by == "eta":

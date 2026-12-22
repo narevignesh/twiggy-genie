@@ -8,12 +8,26 @@ from pydantic import BaseModel, Field, field_validator
 DietType = Literal["veg", "egg", "nonveg", "jain"]
 
 
+_ALLERGEN_SYNONYMS = {
+    "peanuts": "peanut",
+    "eggs": "egg",
+    "tree_nuts": "tree_nut",
+    "tree nuts": "tree_nut",
+    "tree-nut": "tree_nut",
+    "tree-nuts": "tree_nut",
+    "shellfishes": "shellfish",
+    "soybeans": "soy",
+    "soya": "soy",
+}
+
+
 def normalize_allergens(values: List[str]) -> List[str]:
-    """Normalize allergen strings to lowercase, trimmed, unique values preserving order."""
+    """Normalize allergen strings to canonical lowercase tokens preserving order."""
     seen = set()
     cleaned: List[str] = []
     for item in values:
         token = item.strip().lower()
+        token = _ALLERGEN_SYNONYMS.get(token, token)
         if token and token not in seen:
             seen.add(token)
             cleaned.append(token)

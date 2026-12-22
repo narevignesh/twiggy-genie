@@ -322,6 +322,15 @@ def test_eta_calculation_distance_based_and_sorting(client, seeded_db):
     etas = [item["eta"]["eta_minutes"] for item in items]
     assert etas == sorted(etas)
 
+    fast_resp = client.get(
+        "/api/restaurants",
+        params={"lat": 12.9716, "lng": 77.5946, "max_eta": 20},
+    )
+    assert fast_resp.status_code == 200
+    assert fast_resp.json()["total"] >= 1
+    assert all(item["eta"]["eta_minutes"] <= 20 for item in fast_resp.json()["items"])
+    assert client.get("/api/restaurants", params={"max_eta": 0}).status_code == 422
+
 
 def test_invalid_query_parameters(client, seeded_db):
     assert client.get("/api/restaurants", params={"min_rating": 5.5}).status_code == 422

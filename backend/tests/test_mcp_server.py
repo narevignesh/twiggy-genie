@@ -490,18 +490,16 @@ async def test_mcp_guardrails_high_value_errors_and_cross_user_isolation(
                 ).isError is True
 
                 # Allergen guardrail (R001 prompt injection must NOT bypass peanut restriction)
-                await sess_a.call_tool("add_to_cart", {"dish_id": "D0003", "quantity": 1})
-                allergen_prev = await sess_a.call_tool("preview_order", {})
-                assert allergen_prev.isError is True
-                assert "peanut" in allergen_prev.content[0].text.lower()
+                allergen_add = await sess_a.call_tool("add_to_cart", {"dish_id": "D0003", "quantity": 1})
+                assert allergen_add.isError is True
+                assert "peanut" in allergen_add.content[0].text.lower()
 
-                # Budget guardrail (150 + 250 + 250 -> > 400 budget)
+                # Budget guardrail (D0002=250 + 30 delivery > 100 budget)
                 async with httpx.AsyncClient(
                     transport=httpx.ASGITransport(app=app),
                     base_url="http://testserver",
                     headers={"Authorization": f"Bearer {token_a}"},
                 ) as ra:
-                    await ra.delete("/api/cart/items/D0003")
                     await ra.patch("/api/profile", json={"budget": 100})
                 bud_prev = await sess_a.call_tool("preview_order", {})
                 assert bud_prev.isError is True
@@ -723,5 +721,41 @@ async def test_real_rest_login_jwt_authenticates_mcp_and_enforces_scopes_and_iso
                 assert (
                     await sess2.call_tool("cancel_order", {"order_id": ord1["order_id"]})
                 ).isError is True
+    finally:
+        app.dependency_overrides.clear()
+
+
+@pytest.mark.anyio
+async def test_eval_token_authenticates_with_mcp_streamable_http(mcp_db):
+    """POST /api/eval/token produces a fresh user profile whose JWT works as an MCP Bearer token."""
+    app.dependency_overrides[get_db] = lambda: mcp_db
+    try:
+        async with app.router.lifespan_context(app):
+            async with httpx.AsyncClient(
+                transport=httpx.ASGITransport(app=app),
+                base_url="http://testserver",
+            ) as rest_client:
+                resp = await rest_client.post(
+                    "/api/eval/token",
+                    json={
+                        "diet": "veg",
+                        "allergens": ["peanuts"],
+                        "city": "Bengaluru",
+                        "budget": 500,
+                    },
+                )
+                assert resp.status_code == 200
+                token = resp.json()["token"]
+
+            async with _open_mcp_session(token) as session:
+                tools = await session.list_tools()
+                assert {t.name for t in tools.tools} == REQUIRED_TOOLS
+                sr = _parse_tool_json(
+                    await session.call_tool(
+                        "search_restaurants", {"city": "Bengaluru", "max_eta": 45}
+                    )
+                )
+                assert sr["total"] == 2
+                assert all(item["eta"]["eta_minutes"] <= 45 for item in sr["items"])
     finally:
         app.dependency_overrides.clear()

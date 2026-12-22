@@ -27,6 +27,7 @@ export default function Home() {
   const [selectedCity, setSelectedCity] = useState("");
   const [vegOnly, setVegOnly] = useState(false);
   const [openOnly, setOpenOnly] = useState(true);
+  const [maxEta, setMaxEta] = useState(null);
   const [page, setPage] = useState(1);
 
   const [restaurants, setRestaurants] = useState([]);
@@ -50,6 +51,7 @@ export default function Home() {
       if (selectedCity) params.city = selectedCity;
       if (vegOnly) params.veg_only = true;
       if (openOnly) params.is_open = true;
+      if (maxEta) params.max_eta = maxEta;
       if (profile?.lat !== undefined && profile?.lat !== null && profile?.lng !== null) {
         params.lat = profile.lat;
         params.lng = profile.lng;
@@ -65,7 +67,7 @@ export default function Home() {
     } finally {
       setLoading(false);
     }
-  }, [query, selectedCuisine, selectedCity, vegOnly, openOnly, page, profile]);
+  }, [query, selectedCuisine, selectedCity, vegOnly, openOnly, maxEta, page, profile]);
 
   useEffect(() => {
     const timer = window.setTimeout(() => {
@@ -119,6 +121,16 @@ export default function Home() {
             }}
           >
             <span>Open Only</span>
+          </button>
+          <button
+            type="button"
+            className={`tg-chip ${maxEta === 35 ? "active" : ""}`}
+            onClick={() => {
+              setMaxEta((v) => (v === 35 ? null : 35));
+              setPage(1);
+            }}
+          >
+            <span>ETA ≤ 35m</span>
           </button>
         </div>
       </div>

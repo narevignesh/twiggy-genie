@@ -479,3 +479,61 @@ def test_cart_database_failure_handled_safely(client, test_settings):
         assert "cluster0.example.invalid" not in add_resp.text
     finally:
         app.dependency_overrides.clear()
+
+
+def test_cart_enforces_dietary_and_allergen_guardrails_on_add(client, cart_db):
+    """M5 guardrail: never add a dish violating user's dietary preference or declared allergens."""
+    cart_db["dishes"].insert_one(
+        {
+            "id": "D0006",
+            "restaurant_id": "R001",
+            "name": "Pepper Chicken Fry",
+            "veg_type": "nonveg",
+            "jain_friendly": False,
+            "spice_level": 4,
+            "allergens": [],
+            "price": 280,
+            "prep_minutes": 18,
+            "rating": 4.5,
+        }
+    )
+
+    # Veg user cannot add nonveg dish D0006
+    _uid_v, h_veg = _register_and_headers(client, "veg_cart@example.com")
+    veg_block = client.post("/api/cart/items", headers=h_veg, json={"dish_id": "D0006", "quantity": 1})
+    assert veg_block.status_code == 422
+    assert "vegetarian" in veg_block.json()["detail"].lower()
+    assert client.get("/api/cart", headers=h_veg).json()["items"] == []
+
+    # Jain user cannot add non-jain dish D0001
+    reg_jain = client.post(
+        "/api/auth/register",
+        json={
+            "name": "Jain User",
+            "email": "jain_cart@example.com",
+            "password": "StrongPass123!",
+            "diet": "jain",
+        },
+    ).json()
+    h_jain = {"Authorization": f"Bearer {reg_jain['access_token']}"}
+    jain_block = client.post("/api/cart/items", headers=h_jain, json={"dish_id": "D0001", "quantity": 1})
+    assert jain_block.status_code == 422
+    assert "jain" in jain_block.json()["detail"].lower()
+    assert client.get("/api/cart", headers=h_jain).json()["items"] == []
+
+    # Dairy-allergic user cannot add D0002 (contains dairy), even at add-to-cart time
+    reg_all = client.post(
+        "/api/auth/register",
+        json={
+            "name": "Dairy Allergic",
+            "email": "dairy_cart@example.com",
+            "password": "StrongPass123!",
+            "diet": "veg",
+            "allergens": ["dairy"],
+        },
+    ).json()
+    h_all = {"Authorization": f"Bearer {reg_all['access_token']}"}
+    all_block = client.post("/api/cart/items", headers=h_all, json={"dish_id": "D0002", "quantity": 1})
+    assert all_block.status_code == 422
+    assert "dairy" in all_block.json()["detail"].lower()
+    assert client.get("/api/cart", headers=h_all).json()["items"] == []

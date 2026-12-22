@@ -245,3 +245,41 @@ def test_user_scoped_profile_isolation_and_ownership(client, fake_db):
         assert False, "Expected ForbiddenError"
     except ForbiddenError:
         pass
+
+
+def test_eval_token_creates_fresh_user_profile_and_normalizes_allergens(client):
+    payload = {
+        "diet": "veg",
+        "allergens": ["peanuts", "Tree_Nuts", "soybeans"],
+        "city": "Bengaluru",
+        "budget": 500,
+    }
+    first = client.post("/api/eval/token", json=payload)
+    second = client.post("/api/eval/token", json=payload)
+
+    assert first.status_code == 200
+    assert second.status_code == 200
+
+    token1 = first.json()["token"]
+    token2 = second.json()["token"]
+    assert token1 and token2
+    assert token1 != token2
+
+    prof1 = client.get(
+        "/api/profile",
+        headers={"Authorization": f"Bearer {token1}"},
+    )
+    prof2 = client.get(
+        "/api/profile",
+        headers={"Authorization": f"Bearer {token2}"},
+    )
+    assert prof1.status_code == 200
+    assert prof2.status_code == 200
+
+    body1 = prof1.json()
+    body2 = prof2.json()
+    assert body1["user_id"] != body2["user_id"]
+    assert body1["diet"] == "veg"
+    assert body1["allergens"] == ["peanut", "tree_nut", "soy"]
+    assert body1["city"] == "Bengaluru"
+    assert body1["budget"] == 500

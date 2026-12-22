@@ -1,8 +1,11 @@
 """Order preview, placement, tracking, cancellation, and history REST API routes."""
 
+import asyncio
+import json
 from typing import Any, Dict, Optional
 
-from fastapi import APIRouter, Body, Depends, Query, status
+from fastapi import APIRouter, Body, Depends, Query, Request, status
+from fastapi.responses import StreamingResponse
 from pymongo.database import Database
 
 from app.api.dependencies import get_current_user, get_db
@@ -22,7 +25,9 @@ from app.services.order_service import (
     get_order_tracking,
     list_user_orders,
     place_order,
+    subscribe_order_stream,
     transition_order_status,
+    unsubscribe_order_stream,
 )
 
 router = APIRouter(prefix="/api/orders", tags=["orders"])
@@ -107,6 +112,78 @@ def read_order_tracking(
         order_id=order_id,
         actor_user_id=user_id,
         db=db,
+    )
+
+
+def _format_sse(event: str, data: Any) -> str:
+    return f"event: {event}\ndata: {json.dumps(data, default=str)}\n\n"
+
+
+@router.get("/{order_id}/stream")
+async def stream_order_tracking(
+    order_id: str,
+    request: Request,
+    once: bool = Query(default=False),
+    current_user: Dict[str, Any] = Depends(get_current_user),
+    db: Database = Depends(get_db),
+):
+    """Stream real-time Server-Sent Events when a user-owned order updates status."""
+    user_id = current_user["id"]
+    initial = get_order_tracking(
+        user_id=user_id,
+        order_id=order_id,
+        actor_user_id=user_id,
+        db=db,
+    )
+    resolved_order_id = initial["order_id"]
+
+    async def event_generator():
+        loop = asyncio.get_running_loop()
+        queue = subscribe_order_stream(resolved_order_id, loop)
+        last_status = initial["status"]
+        last_updated = str(initial["updated_at"])
+        try:
+            yield _format_sse("tracking", initial)
+            if once or last_status in {"DELIVERED", "CANCELLED"}:
+                return
+
+            while True:
+                if await request.is_disconnected():
+                    break
+                try:
+                    update = await asyncio.wait_for(queue.get(), timeout=2.0)
+                except asyncio.TimeoutError:
+                    # Also check DB in case another worker or script updated status
+                    try:
+                        current = get_order_tracking(
+                            user_id=user_id,
+                            order_id=resolved_order_id,
+                            actor_user_id=user_id,
+                            db=db,
+                        )
+                    except Exception:
+                        break
+                    if (
+                        current["status"] != last_status
+                        or str(current["updated_at"]) != last_updated
+                    ):
+                        update = current
+                    else:
+                        yield ": keep-alive\n\n"
+                        continue
+
+                last_status = update["status"]
+                last_updated = str(update["updated_at"])
+                yield _format_sse("tracking", update)
+                if last_status in {"DELIVERED", "CANCELLED"}:
+                    break
+        finally:
+            unsubscribe_order_stream(resolved_order_id, loop, queue)
+
+    return StreamingResponse(
+        event_generator(),
+        media_type="text/event-stream",
+        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
     )
 
 

@@ -1,4 +1,4 @@
-import api from "./api";
+import api, { streamSseRequest } from "./api";
 
 export async function previewOrder(payload = {}) {
   const { data } = await api.post("/api/orders/preview", payload);
@@ -33,4 +33,12 @@ export async function updateOrderStatus(orderId, payload) {
 export async function cancelOrder(orderId, payload = {}) {
   const { data } = await api.post(`/api/orders/${orderId}/cancel`, payload);
   return data;
+}
+
+export async function streamOrderTracking(orderId, onEvent, signal) {
+  return streamSseRequest(
+    `/api/orders/${orderId}/stream`,
+    { method: "GET", signal },
+    onEvent
+  );
 }

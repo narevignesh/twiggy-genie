@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import {
   AlertCircle,
@@ -26,8 +26,10 @@ export default function OrderPreview() {
   const [highValueConfirmed, setHighValueConfirmed] = useState(false);
   const [placing, setPlacing] = useState(false);
   const [placeError, setPlaceError] = useState(null);
+  const requestIdRef = useRef(0);
 
   const loadPreview = useCallback(async () => {
+    const reqId = ++requestIdRef.current;
     setLoading(true);
     setPreviewError(null);
     setPlaceError(null);
@@ -43,17 +45,26 @@ export default function OrderPreview() {
         payload.lng = profile.lng;
       }
       const data = await previewOrder(payload);
-      setPreview(data);
+      if (reqId === requestIdRef.current) {
+        setPreview(data);
+      }
     } catch (err) {
-      setPreview(null);
-      setPreviewError(normalizeApiError(err).message);
+      if (reqId === requestIdRef.current) {
+        setPreview(null);
+        setPreviewError(normalizeApiError(err).message);
+      }
     } finally {
-      setLoading(false);
+      if (reqId === requestIdRef.current) {
+        setLoading(false);
+      }
     }
   }, [profile]);
 
   useEffect(() => {
     loadPreview();
+    return () => {
+      requestIdRef.current += 1;
+    };
   }, [loadPreview]);
 
   const handlePlaceOrder = async () => {

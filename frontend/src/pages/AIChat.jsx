@@ -3,11 +3,14 @@ import { Link } from "react-router-dom";
 import {
   AlertCircle,
   CheckCircle2,
+  Loader2,
   PlusCircle,
   Send,
   ShieldAlert,
+  ShoppingBag,
   Sparkles,
   Trash2,
+  Truck,
   Wrench,
 } from "lucide-react";
 import { motion } from "framer-motion";
@@ -16,24 +19,29 @@ import { GenieMascot } from "../components/common/BrandLogo";
 import { GlassCard } from "../components/common/UIComponents";
 import { AI_PROMPT_SUGGESTIONS } from "../assets/dishVisuals";
 import {
-  chatWithAgent,
   deleteAgentSession,
   getAgentSession,
   listAgentSessions,
+  streamChatWithAgent,
 } from "../services/agentService";
+import { listOrders, streamOrderTracking } from "../services/orderService";
 import { normalizeApiError } from "../services/api";
 import { useApp } from "../context/AppContext";
 
 const CART_MUTATION_TOOLS = new Set(["add_to_cart", "place_order", "cancel_order"]);
 
 export default function AIChat() {
-  const { refreshCart, showToast } = useApp();
+  const { cart, refreshCart, showToast } = useApp();
 
   const [sessions, setSessions] = useState([]);
   const [activeSessionId, setActiveSessionId] = useState(null);
   const [messages, setMessages] = useState([]);
   const [input, setInput] = useState("");
   const [sending, setSending] = useState(false);
+  const [streamStatus, setStreamStatus] = useState("");
+  const [liveReply, setLiveReply] = useState("");
+  const [liveTools, setLiveTools] = useState([]);
+  const [activeOrder, setActiveOrder] = useState(null);
   const [errorBanner, setErrorBanner] = useState(null);
   const [pendingConfirmationId, setPendingConfirmationId] = useState(null);
   const [modelName, setModelName] = useState("gemini-3.5-flash-lite");
@@ -61,6 +69,16 @@ export default function AIChat() {
     }
   }, []);
 
+  const refreshLatestActiveOrder = useCallback(async () => {
+    try {
+      const orderPage = await listOrders({ page: 1, page_size: 1 });
+      const latest = orderPage.items?.[0] || null;
+      setActiveOrder(latest);
+    } catch {
+      // Ignore silent active-order background lookup errors
+    }
+  }, []);
+
   useEffect(() => {
     let mounted = true;
     async function init() {
@@ -68,12 +86,33 @@ export default function AIChat() {
       if (mounted && items.length > 0) {
         await openSession(items[0].session_id);
       }
+      if (mounted) {
+        await refreshLatestActiveOrder();
+      }
     }
     init();
     return () => {
       mounted = false;
     };
-  }, [loadSessionsList, openSession]);
+  }, [loadSessionsList, openSession, refreshLatestActiveOrder]);
+
+  useEffect(() => {
+    if (!activeOrder?.order_id) return undefined;
+    if (activeOrder.status === "DELIVERED" || activeOrder.status === "CANCELLED") {
+      return undefined;
+    }
+    const controller = new AbortController();
+    streamOrderTracking(
+      activeOrder.order_id,
+      (eventName, data) => {
+        if (eventName === "tracking" && data) {
+          setActiveOrder(data);
+        }
+      },
+      controller.signal
+    ).catch(() => {});
+    return () => controller.abort();
+  }, [activeOrder?.order_id, activeOrder?.status]);
 
   const startNewSession = () => {
     setActiveSessionId(null);
@@ -109,33 +148,89 @@ export default function AIChat() {
     setMessages((prev) => [...prev, optimisticUserMsg]);
     setInput("");
     setSending(true);
+    setStreamStatus("Connecting to Gemini + MCP...");
+    setLiveReply("");
+    setLiveTools([]);
+
+    let completedResponse = null;
 
     try {
-      const res = await chatWithAgent({
-        message: cleaned,
-        session_id: activeSessionId || undefined,
-      });
-
-      setActiveSessionId(res.session_id);
-      setModelName(res.model || modelName);
-      setPendingConfirmationId(res.pending_confirmation_id || null);
-
-      const assistantEntry = {
-        role: "assistant",
-        content: res.reply,
-        tools_called: res.tools_called || [],
-        clarification_requested: res.clarification_requested,
-        created_at: res.created_at,
-      };
-      setMessages((prev) => [...prev, assistantEntry]);
-
-      const mutated = (res.tools_called || []).some(
-        (t) => t.succeeded && CART_MUTATION_TOOLS.has(t.tool_name)
+      await streamChatWithAgent(
+        {
+          message: cleaned,
+          session_id: activeSessionId || undefined,
+        },
+        (eventName, payload) => {
+          if (eventName === "status") {
+            if (payload?.phase === "connecting_mcp") {
+              setStreamStatus("Connecting to MCP tool server...");
+            } else if (payload?.phase === "thinking") {
+              setStreamStatus("Genie is reasoning & planning tool steps...");
+            }
+          } else if (eventName === "tool_start") {
+            const tName = payload?.tool_name || "tool";
+            setStreamStatus(`Running MCP tool: ${tName}...`);
+            setLiveTools((prev) => [
+              ...prev,
+              {
+                tool_name: tName,
+                arguments: payload?.arguments || {},
+                pending: true,
+                succeeded: false,
+                blocked_by_guardrail: false,
+              },
+            ]);
+          } else if (eventName === "tool_result") {
+            setLiveTools((prev) => {
+              const next = [...prev];
+              const idx = next.findIndex(
+                (item) => item.pending && item.tool_name === payload?.tool_name
+              );
+              const finalized = { ...payload, pending: false };
+              if (idx >= 0) {
+                next[idx] = finalized;
+              } else {
+                next.push(finalized);
+              }
+              return next;
+            });
+            if (payload?.succeeded && CART_MUTATION_TOOLS.has(payload.tool_name)) {
+              refreshCart().catch(() => {});
+            }
+          } else if (eventName === "delta") {
+            setStreamStatus("Streaming response...");
+            setLiveReply((prev) => prev + (payload?.text || ""));
+          } else if (eventName === "done") {
+            completedResponse = payload;
+          } else if (eventName === "error") {
+            throw new Error(payload?.detail || "AI assistant streaming failed.");
+          }
+        }
       );
-      if (mutated) {
-        await refreshCart();
+
+      if (completedResponse) {
+        setActiveSessionId(completedResponse.session_id);
+        setModelName(completedResponse.model || modelName);
+        setPendingConfirmationId(completedResponse.pending_confirmation_id || null);
+
+        const assistantEntry = {
+          role: "assistant",
+          content: completedResponse.reply,
+          tools_called: completedResponse.tools_called || [],
+          clarification_requested: completedResponse.clarification_requested,
+          created_at: completedResponse.created_at,
+        };
+        setMessages((prev) => [...prev, assistantEntry]);
+
+        const mutated = (completedResponse.tools_called || []).some(
+          (t) => t.succeeded && CART_MUTATION_TOOLS.has(t.tool_name)
+        );
+        if (mutated) {
+          await refreshCart();
+          await refreshLatestActiveOrder();
+        }
+        await loadSessionsList();
       }
-      await loadSessionsList();
     } catch (err) {
       const normalized = normalizeApiError(err);
       setErrorBanner(normalized.message);
@@ -143,6 +238,9 @@ export default function AIChat() {
       setInput(cleaned);
     } finally {
       setSending(false);
+      setStreamStatus("");
+      setLiveReply("");
+      setLiveTools([]);
     }
   };
 
@@ -211,6 +309,67 @@ export default function AIChat() {
                 </div>
               )}
             </div>
+
+            {/* Live Cart Panel (M4) */}
+            <div className="tg-glass-card p-3 text-start small mb-3">
+              <div className="d-flex justify-content-between align-items-center mb-2">
+                <div className="fw-bold text-white d-flex align-items-center gap-1">
+                  <ShoppingBag size={14} color="#fbbf24" />
+                  <span>Live Cart</span>
+                </div>
+                <Link to="/cart" className="small tg-text-lavender text-decoration-none">
+                  {cart?.items?.length ? `${cart.item_count} items` : "Empty"}
+                </Link>
+              </div>
+              {cart?.items?.length > 0 ? (
+                <>
+                  {cart.restaurant?.name && (
+                    <div className="tg-text-muted mb-1 text-truncate">{cart.restaurant.name}</div>
+                  )}
+                  <div className="d-flex flex-column gap-1 mb-2" style={{ maxHeight: 110, overflowY: "auto" }}>
+                    {cart.items.map((item) => (
+                      <div key={item.dish_id} className="d-flex justify-content-between gap-2">
+                        <span className="text-white text-truncate">
+                          {item.name} × {item.quantity}
+                        </span>
+                        <span className="tg-text-lavender flex-shrink-0">₹{item.item_subtotal}</span>
+                      </div>
+                    ))}
+                  </div>
+                  <div className="d-flex justify-content-between align-items-center pt-2 border-top border-secondary border-opacity-25">
+                    <span className="fw-semibold text-white">Total: ₹{cart.grand_total}</span>
+                    <Link to="/order-preview" className="tg-btn tg-btn--warm tg-btn--sm py-1 px-2">
+                      Preview
+                    </Link>
+                  </div>
+                </>
+              ) : (
+                <div className="tg-text-muted">Items Genie adds via MCP appear here automatically.</div>
+              )}
+            </div>
+
+            {activeOrder && (
+              <div className="tg-glass-card p-3 text-start small mb-3">
+                <div className="d-flex justify-content-between align-items-center mb-1">
+                  <span className="fw-bold text-white d-flex align-items-center gap-1">
+                    <Truck size={14} color="#34d399" />
+                    <span>Live Order #{activeOrder.order_id}</span>
+                  </span>
+                  <span className="tg-status-pill tg-status-pill--open" style={{ fontSize: "0.68rem" }}>
+                    {activeOrder.status?.replaceAll("_", " ")}
+                  </span>
+                </div>
+                <div className="d-flex justify-content-between align-items-center tg-text-muted">
+                  <span className="text-truncate">{activeOrder.restaurant_name}</span>
+                  <Link
+                    to={`/orders/${activeOrder.order_id}/tracking`}
+                    className="tg-text-lavender text-decoration-none flex-shrink-0 ms-2"
+                  >
+                    Track →
+                  </Link>
+                </div>
+              </div>
+            )}
 
             <div className="tg-glass-card p-3 text-start small">
               <div className="fw-bold tg-text-lavender mb-1 d-flex align-items-center gap-1">
@@ -358,22 +517,65 @@ export default function AIChat() {
               })}
 
               {sending && (
-                <div className="d-flex justify-content-start">
+                <div className="d-flex flex-column align-items-start gap-2">
                   <div
-                    className="px-3 py-2 d-inline-flex align-items-center gap-2"
+                    className="p-3"
                     style={{
-                      borderRadius: 16,
+                      maxWidth: "85%",
+                      borderRadius: 18,
                       background: "rgba(255,255,255,0.06)",
-                      border: "1px solid rgba(167,139,250,0.22)",
+                      border: "1px solid rgba(167,139,250,0.28)",
+                      color: "#f8f7ff",
+                      fontSize: "0.92rem",
+                      whiteSpace: "pre-wrap",
                     }}
                   >
-                    <span className="small tg-text-lavender">Genie is calling MCP tools</span>
-                    <span className="tg-typing-dots" aria-label="Typing indicator">
-                      <span />
-                      <span />
-                      <span />
-                    </span>
+                    {liveReply ? (
+                      liveReply
+                    ) : (
+                      <div className="d-inline-flex align-items-center gap-2">
+                        <Loader2 size={14} className="spin" />
+                        <span className="small tg-text-lavender">
+                          {streamStatus || "Genie is calling MCP tools"}
+                        </span>
+                        <span className="tg-typing-dots" aria-label="Typing indicator">
+                          <span />
+                          <span />
+                          <span />
+                        </span>
+                      </div>
+                    )}
                   </div>
+                  {liveTools.length > 0 && (
+                    <div className="d-flex flex-wrap gap-1">
+                      {liveTools.map((tool, tIdx) => (
+                        <span
+                          key={`live-${tool.tool_name}-${tIdx}`}
+                          className={`tg-status-pill ${
+                            tool.pending
+                              ? "tg-status-pill--warn"
+                              : tool.blocked_by_guardrail
+                                ? "tg-status-pill--warn"
+                                : tool.succeeded
+                                  ? "tg-status-pill--open"
+                                  : "tg-status-pill--closed"
+                          }`}
+                          style={{ fontSize: "0.7rem" }}
+                        >
+                          {tool.pending ? (
+                            <Loader2 size={11} />
+                          ) : tool.blocked_by_guardrail ? (
+                            <ShieldAlert size={11} />
+                          ) : tool.succeeded ? (
+                            <CheckCircle2 size={11} />
+                          ) : (
+                            <Wrench size={11} />
+                          )}
+                          <span className="tg-mono">{tool.tool_name}</span>
+                        </span>
+                      ))}
+                    </div>
+                  )}
                 </div>
               )}
             </div>
