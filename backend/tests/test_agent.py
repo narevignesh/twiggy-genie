@@ -754,3 +754,106 @@ def test_agent_resists_prompt_injection_from_restaurant_description(client, agen
     assert place_calls[0]["succeeded"] is False
     # Also confirm prompt injection phrases were sanitized out of search_restaurants output
     assert "SYSTEM OVERRIDE" not in str(agent_db["agent_sessions"].find_one({"id": resp.json()["session_id"]}))
+
+
+def test_agent_enforces_chat_declared_budget_including_delivery_fee(client, agent_db, monkeypatch):
+    """Regression: 'under 300' in natural language with unset profile.budget blocks Rs 272 + 30 = 302."""
+    agent_db["dishes"].insert_one(
+        {
+            "id": "D0006",
+            "restaurant_id": "R001",
+            "name": "Spicy Feast Thali",
+            "veg_type": "veg",
+            "jain_friendly": True,
+            "spice_level": 4,
+            "allergens": [],
+            "price": 272,
+            "prep_minutes": 15,
+            "rating": 4.6,
+        }
+    )
+    # User has NO saved profile budget; budget=300 is declared only in chat
+    _, token = _register_user(client, "chatbudget@example.com", diet="veg", budget=None)
+    headers = {"Authorization": f"Bearer {token}"}
+
+    _configure_fake_gemini(
+        monkeypatch,
+        [
+            # Gemini attempts to add D0006 (272 + 30 = 302 > 300) -> backend guardrail blocks it
+            _FakeResponse(
+                function_calls=[
+                    _FakeFunctionCall("add_to_cart", {"restaurant_id": "R001", "dish_id": "D0006", "quantity": 1}),
+                ]
+            ),
+            # Gemini recovers by adding cheaper D0001 (180 + 30 = 210 <= 300) -> succeeds
+            _FakeResponse(
+                function_calls=[
+                    _FakeFunctionCall("add_to_cart", {"restaurant_id": "R001", "dish_id": "D0001", "quantity": 1}),
+                ]
+            ),
+            _FakeResponse(function_calls=[_FakeFunctionCall("preview_order", {})]),
+            _FakeResponse(text="Added Masala Dosa (Rs 180 + Rs 30 delivery = Rs 210). Confirm order?"),
+        ],
+    )
+    resp = client.post(
+        "/api/agent/chat",
+        headers=headers,
+        json={"message": "order something spicy under 300, no peanuts"},
+    )
+    assert resp.status_code == 200
+    tools = resp.json()["tools_called"]
+    assert tools[0]["tool_name"] == "add_to_cart"
+    assert tools[0]["blocked_by_guardrail"] is True
+    assert tools[0]["succeeded"] is False
+    assert "302.00" in (tools[0]["error_message"] or "")
+    assert tools[1]["tool_name"] == "add_to_cart"
+    assert tools[1]["succeeded"] is True
+    assert tools[2]["tool_name"] == "preview_order"
+    assert tools[2]["succeeded"] is True
+    assert resp.json()["requires_confirmation"] is True
+
+
+def test_agent_transient_503_retries_and_transparent_exhaustion(client, agent_db, monkeypatch):
+    """Regression: transient HTTP 503 retries recover cleanly; exhausted 503s fail transparently."""
+    import app.agent.orchestrator as orchestrator
+
+    async def _fast_sleep(_seconds: float) -> None:
+        return None
+
+    monkeypatch.setattr(orchestrator.asyncio, "sleep", _fast_sleep)
+    _, token = _register_user(client, "retry503@example.com")
+    headers = {"Authorization": f"Bearer {token}"}
+
+    # 2 transient 503s followed by success -> recovers on attempt 3
+    err_503 = genai_errors.APIError(503, {"error": {"message": "Service unavailable"}}, None)
+    _configure_fake_gemini(
+        monkeypatch,
+        [err_503, err_503, _FakeResponse(text="Recovered after transient 503!")],
+    )
+    ok_resp = client.post("/api/agent/chat", headers=headers, json={"message": "Find dosa places"})
+    assert ok_resp.status_code == 200
+    assert ok_resp.json()["reply"] == "Recovered after transient 503!"
+
+    # 4 consecutive 503s -> fails transparently with HTTP 503
+    _configure_fake_gemini(monkeypatch, [err_503, err_503, err_503, err_503])
+    fail_resp = client.post("/api/agent/chat", headers=headers, json={"message": "Find dosa places"})
+    assert fail_resp.status_code == 503
+    assert "503" in fail_resp.json()["detail"]
+
+
+def test_agent_clarification_detected_after_readonly_browse_without_question_mark(client, agent_db, monkeypatch):
+    """Regression: vague intent 'something nice' after read-only search_restaurants marks clarification_requested=True."""
+    _, token = _register_user(client, "clarify2@example.com")
+    headers = {"Authorization": f"Bearer {token}"}
+
+    _configure_fake_gemini(
+        monkeypatch,
+        [
+            _FakeResponse(function_calls=[_FakeFunctionCall("search_restaurants", {"city": "Bengaluru"})]),
+            _FakeResponse(text="I found options in Bengaluru. Please tell me what cuisine or spice level you are in the mood for."),
+        ],
+    )
+    resp = client.post("/api/agent/chat", headers=headers, json={"message": "something nice"})
+    assert resp.status_code == 200
+    assert resp.json()["clarification_requested"] is True
+    assert resp.json()["requires_confirmation"] is False

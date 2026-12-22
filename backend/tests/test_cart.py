@@ -537,3 +537,49 @@ def test_cart_enforces_dietary_and_allergen_guardrails_on_add(client, cart_db):
     assert all_block.status_code == 422
     assert "dairy" in all_block.json()["detail"].lower()
     assert client.get("/api/cart", headers=h_all).json()["items"] == []
+
+
+def test_cart_enforces_budget_inclusive_of_delivery_fee_on_add_and_update(client, cart_db):
+    """M5 regression: add/update must enforce total = subtotal + delivery_fee <= budget."""
+    cart_db["dishes"].insert_one(
+        {
+            "id": "D0007",
+            "restaurant_id": "R001",
+            "name": "Paneer Kadai Special",
+            "veg_type": "veg",
+            "jain_friendly": True,
+            "spice_level": 3,
+            "allergens": [],
+            "price": 272,
+            "prep_minutes": 15,
+            "rating": 4.5,
+        }
+    )
+    reg = client.post(
+        "/api/auth/register",
+        json={
+            "name": "Budget Cart User",
+            "email": "budget_cart@example.com",
+            "password": "StrongPass123!",
+            "diet": "veg",
+            "budget": 300,
+        },
+    ).json()
+    headers = {"Authorization": f"Bearer {reg['access_token']}"}
+
+    # ₹272 + ₹30 delivery = ₹302 > ₹300 -> blocked on add, cart stays empty
+    over = client.post("/api/cart/items", headers=headers, json={"dish_id": "D0007", "quantity": 1})
+    assert over.status_code == 422
+    assert "302.00" in over.json()["detail"]
+    assert "300.00" in over.json()["detail"]
+    assert client.get("/api/cart", headers=headers).json()["items"] == []
+
+    # ₹200 + ₹30 delivery = ₹230 <= ₹300 -> succeeds
+    ok = client.post("/api/cart/items", headers=headers, json={"dish_id": "D0001", "quantity": 1})
+    assert ok.status_code == 200
+    assert ok.json()["grand_total"] == 230.0
+
+    # Updating qty to 2 -> 2 * 200 + 30 = 430 > ₹300 -> blocked on update, qty stays 1
+    up_over = client.patch("/api/cart/items/D0001", headers=headers, json={"quantity": 2})
+    assert up_over.status_code == 422
+    assert client.get("/api/cart", headers=headers).json()["items"][0]["quantity"] == 1

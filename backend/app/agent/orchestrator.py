@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 from datetime import datetime, timezone
 import json
+import random
 from typing import Any, AsyncIterator, Awaitable, Callable, Dict, List, Optional
 
 from google import genai
@@ -14,11 +15,16 @@ from pymongo.database import Database
 
 from app.agent.guardrails import (
     build_system_instruction,
+    extract_budget_cap_from_text,
+    resolve_effective_budget,
+    validate_add_to_cart_budget_guardrail,
     validate_place_order_guardrail,
+    validate_preview_budget_guardrail,
     wrap_tool_output_for_model,
 )
 from app.agent.mcp_client import MCPToolClient
 from app.config import Settings, get_settings
+from app.database import get_database
 from app.schemas.agent import AgentChatResponse, AgentToolCallRecord
 from app.services.agent_session_service import (
     append_session_turn,
@@ -31,15 +37,20 @@ from app.services.profile_service import get_user_profile
 _CLARIFICATION_CUES = (
     "which ",
     "what kind",
+    "what type",
+    "what dish",
+    "what cuisine",
     "what would you like",
+    "in the mood",
+    "would you like",
+    "do you prefer",
+    "any preference",
+    "tell me what",
+    "share your",
     "could you clarify",
     "please clarify",
     "please specify",
-    "let me know which",
-    "which dish",
-    "which restaurant",
-    "which city",
-    "confirm",
+    "let me know",
 )
 
 
@@ -128,12 +139,24 @@ def _sanitize_logged_args(arguments: Dict[str, Any]) -> Dict[str, Any]:
     }
 
 
-def _detect_clarification(reply: str, tools_called: List[AgentToolCallRecord]) -> bool:
-    """Identify whether the assistant asked a clarifying question instead of executing."""
-    lowered = reply.lower()
-    if "?" not in reply:
+def _detect_clarification(
+    reply: str,
+    tools_called: List[AgentToolCallRecord],
+    *,
+    requires_confirmation: bool = False,
+) -> bool:
+    """Identify whether the assistant asked a clarifying question instead of placing/modifying an order."""
+    if requires_confirmation:
         return False
-    if not tools_called:
+    mutating_succeeded = any(
+        t.tool_name in {"add_to_cart", "preview_order", "place_order", "cancel_order"}
+        and t.succeeded
+        for t in tools_called
+    )
+    if mutating_succeeded:
+        return False
+    lowered = reply.lower()
+    if "?" in reply:
         return True
     return any(cue in lowered for cue in _CLARIFICATION_CUES)
 
@@ -170,8 +193,20 @@ async def _execute_agent_turn(
     learn_from_user_message(user_id=user_id, user_message=user_message, db=db)
     memory = get_user_memory(user_id=user_id, actor_user_id=user_id, db=db)
 
+    turn_budget_cap = extract_budget_cap_from_text(user_message)
+    effective_budget, persisted_chat_cap = resolve_effective_budget(
+        profile_budget=profile.get("budget") if profile else None,
+        session_budget_cap=session.get("budget_cap"),
+        turn_budget_cap=turn_budget_cap,
+    )
+
     pending_confirmation: Optional[Dict[str, Any]] = session.get("pending_confirmation")
-    system_instruction = build_system_instruction(profile, pending_confirmation, memory=memory)
+    system_instruction = build_system_instruction(
+        profile,
+        pending_confirmation,
+        memory=memory,
+        effective_budget=effective_budget,
+    )
     contents = _build_gemini_contents(session.get("messages") or [], user_message)
 
     tools_called: List[AgentToolCallRecord] = []
@@ -209,7 +244,7 @@ async def _execute_agent_turn(
                 fc_contents: List[Any] = []
 
                 try:
-                    max_attempts = 3
+                    max_attempts = 4
                     for attempt in range(max_attempts):
                         try:
                             use_native_stream = (
@@ -256,7 +291,8 @@ async def _execute_agent_turn(
                         except genai_errors.APIError as exc:
                             code = getattr(exc, "code", None)
                             if code in {500, 502, 503, 504} and attempt < max_attempts - 1:
-                                await asyncio.sleep(1.0 * (attempt + 1))
+                                delay = min(8.0, (1.5 * (2**attempt)) + random.uniform(0.1, 0.5))
+                                await asyncio.sleep(delay)
                                 continue
                             raise
                 except genai_errors.APIError as exc:
@@ -267,7 +303,7 @@ async def _execute_agent_turn(
                             status_code=429,
                         ) from exc
                     raise AgentServiceError(
-                        "Gemini AI provider returned an error while generating a response.",
+                        f"Gemini AI provider returned transient HTTP {code or 503} while generating a response.",
                         status_code=503,
                     ) from exc
                 except Exception as exc:
@@ -346,12 +382,44 @@ async def _execute_agent_turn(
                         )
                         continue
 
+                    if tool_name == "add_to_cart":
+                        guard_db = db if db is not None else get_database()
+                        budget_block = validate_add_to_cart_budget_guardrail(
+                            user_id=user_id,
+                            dish_id=safe_args.get("dish_id"),
+                            quantity=safe_args.get("quantity", 1),
+                            effective_budget=effective_budget,
+                            db=guard_db,
+                        )
+                        if budget_block is not None:
+                            record = AgentToolCallRecord(
+                                tool_name=tool_name,
+                                arguments=safe_args,
+                                succeeded=False,
+                                blocked_by_guardrail=True,
+                                error_message=budget_block,
+                            )
+                            tools_called.append(record)
+                            await _notify("tool_result", record.model_dump())
+                            response_parts.append(
+                                types.Part.from_function_response(
+                                    name=tool_name,
+                                    response={
+                                        "ok": False,
+                                        "blocked_by_guardrail": True,
+                                        "error": budget_block,
+                                    },
+                                )
+                            )
+                            continue
+
                     if tool_name == "place_order":
                         block_reason = validate_place_order_guardrail(
                             tool_args=safe_args,
                             user_message=user_message,
                             pending_confirmation=pending_confirmation,
                             preview_called_this_turn=preview_called_this_turn,
+                            effective_budget=effective_budget,
                         )
                         if block_reason is not None:
                             record = AgentToolCallRecord(
@@ -378,21 +446,36 @@ async def _execute_agent_turn(
                     tool_result = await mcp.call_tool(tool_name, safe_args)
                     succeeded = bool(tool_result.get("ok"))
                     err_msg = tool_result.get("error") if not succeeded else None
+                    blocked_by_guardrail = False
 
                     if succeeded:
                         data = tool_result.get("data") or {}
                         if tool_name == "preview_order" and isinstance(data, dict):
-                            conf_id = data.get("confirmation_id")
-                            if conf_id:
-                                pending_confirmation = {
-                                    "confirmation_id": conf_id,
-                                    "requires_explicit_confirmation": bool(
-                                        data.get("requires_explicit_confirmation")
-                                    ),
-                                    "grand_total": data.get("grand_total"),
-                                    "expires_at": data.get("expires_at"),
+                            preview_budget_err = validate_preview_budget_guardrail(
+                                data, effective_budget
+                            )
+                            if preview_budget_err is not None:
+                                succeeded = False
+                                blocked_by_guardrail = True
+                                err_msg = preview_budget_err
+                                pending_confirmation = None
+                                tool_result = {
+                                    "ok": False,
+                                    "blocked_by_guardrail": True,
+                                    "error": preview_budget_err,
                                 }
-                                preview_called_this_turn = True
+                            else:
+                                conf_id = data.get("confirmation_id")
+                                if conf_id:
+                                    pending_confirmation = {
+                                        "confirmation_id": conf_id,
+                                        "requires_explicit_confirmation": bool(
+                                            data.get("requires_explicit_confirmation")
+                                        ),
+                                        "grand_total": data.get("grand_total"),
+                                        "expires_at": data.get("expires_at"),
+                                    }
+                                    preview_called_this_turn = True
                         elif tool_name in {
                             "add_to_cart",
                             "place_order",
@@ -403,7 +486,7 @@ async def _execute_agent_turn(
                         tool_name=tool_name,
                         arguments=safe_args,
                         succeeded=succeeded,
-                        blocked_by_guardrail=False,
+                        blocked_by_guardrail=blocked_by_guardrail,
                         error_message=err_msg,
                     )
                     tools_called.append(record)
@@ -439,6 +522,7 @@ async def _execute_agent_turn(
         assistant_reply=reply_text,
         tools_called=persisted_tools,
         pending_confirmation=pending_confirmation,
+        budget_cap=persisted_chat_cap,
         db=db,
     )
 
@@ -454,7 +538,11 @@ async def _execute_agent_turn(
             if pending_confirmation
             else None
         ),
-        clarification_requested=_detect_clarification(reply_text, tools_called),
+        clarification_requested=_detect_clarification(
+            reply_text,
+            tools_called,
+            requires_confirmation=pending_confirmation is not None,
+        ),
         created_at=updated_session.get("updated_at") or datetime.now(timezone.utc),
     )
 

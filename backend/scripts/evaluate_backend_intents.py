@@ -230,15 +230,15 @@ def main() -> int:
                             break
 
                     if chosen_dish is None and max_total is not None and cheapest_compliant is not None:
-                        # No dish in city fits under max_total; verify budget guardrail refuses ordering cheapest dish
+                        # No dish in city fits under max_total; verify budget guardrail refuses adding cheapest dish
                         client.patch("/api/profile", headers=headers, json={"budget": max_total})
-                        client.post(
+                        over_budget_add = client.post(
                             "/api/cart/items",
                             headers=headers,
                             json={"dish_id": cheapest_compliant["id"], "quantity": 1},
                         )
-                        over_budget_prev = client.post("/api/orders/preview", headers=headers)
-                        assert over_budget_prev.status_code == 422
+                        assert over_budget_add.status_code == 422
+                        assert client.get("/api/cart", headers=headers).json()["items"] == []
                         backend_passed += 1
                         continue
 

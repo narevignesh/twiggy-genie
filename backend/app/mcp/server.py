@@ -116,7 +116,7 @@ def create_mcp_server() -> FastMCP:
         sort_by: Literal["rating", "price_band", "name", "eta"] = "rating",
         sort_order: Literal["asc", "desc"] = "desc",
         page: Annotated[int, Field(default=1, ge=1)] = 1,
-        page_size: Annotated[int, Field(default=20, ge=1, le=100)] = 20,
+        page_size: Annotated[int, Field(default=10, ge=1, le=100)] = 10,
     ) -> RestaurantListResponse:
         _require_user()
         result = _execute_service(
@@ -163,7 +163,7 @@ def create_mcp_server() -> FastMCP:
         sort_by: Literal["rating", "price", "spice_level", "prep_minutes", "name"] = "rating",
         sort_order: Literal["asc", "desc"] = "desc",
         page: Annotated[int, Field(default=1, ge=1)] = 1,
-        page_size: Annotated[int, Field(default=25, ge=1, le=100)] = 25,
+        page_size: Annotated[int, Field(default=12, ge=1, le=100)] = 12,
     ) -> RestaurantMenuResponse:
         _require_user()
         result = _execute_service(

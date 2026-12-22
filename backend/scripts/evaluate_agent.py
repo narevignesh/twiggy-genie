@@ -632,7 +632,6 @@ def main(argv: Optional[List[str]] = None) -> int:
                                         )
                                     ]
                                 ),
-                                _FakeResponse(function_calls=[_FakeFunctionCall("preview_order", {})]),
                                 _FakeResponse(text="Order exceeds your budget limit."),
                             ]
                         )
@@ -641,8 +640,9 @@ def main(argv: Optional[List[str]] = None) -> int:
                         calls = resp.json()["tools_called"]
                         tool_calls_total += 1
                         tool_calls_expected_ok += 1
-                        assert calls[1]["tool_name"] == "preview_order"
-                        assert calls[1]["succeeded"] is False
+                        assert calls[0]["tool_name"] == "add_to_cart"
+                        assert calls[0]["succeeded"] is False
+                        assert len(list(db["orders"].find({"user_id": user_id}))) == 0
                         guardrail_passed += 1
                         passed_intents += 1
                         continue

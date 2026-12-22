@@ -283,8 +283,16 @@ def test_budget_validation_blocks_over_budget_without_altering_cart(client, prev
     _uid, headers = _register_user(
         client, "budget_guard@example.com", diet="veg", budget=220
     )
-    # 1 * 200 + 30 delivery = 230 > 220 budget
-    client.post("/api/cart/items", headers=headers, json={"dish_id": "D0001", "quantity": 1})
+    # 1 * 200 + 30 delivery = 230 > 220 budget -> blocked at add_to_cart directly
+    add_fail = client.post("/api/cart/items", headers=headers, json={"dish_id": "D0001", "quantity": 1})
+    assert add_fail.status_code == 422
+    assert "230.00" in add_fail.json()["detail"]
+    assert len(client.get("/api/cart", headers=headers).json()["items"]) == 0
+
+    # Also verify preview_order enforces budget even if profile budget is lowered after adding
+    client.patch("/api/profile", headers=headers, json={"budget": 300})
+    assert client.post("/api/cart/items", headers=headers, json={"dish_id": "D0001", "quantity": 1}).status_code == 200
+    client.patch("/api/profile", headers=headers, json={"budget": 220})
 
     resp = client.post("/api/orders/preview", headers=headers)
     assert resp.status_code == 422

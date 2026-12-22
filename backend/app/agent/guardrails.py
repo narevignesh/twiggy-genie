@@ -2,9 +2,14 @@
 
 from __future__ import annotations
 
-from decimal import Decimal
+from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 import re
 from typing import Any, Dict, Optional
+
+from pymongo.database import Database
+
+from app.services.cart_service import validate_projected_cart_budget
+from app.services.exceptions import ValidationServiceError
 
 HIGH_VALUE_THRESHOLD_INR = Decimal("2000.00")
 
@@ -46,6 +51,124 @@ _SUSPICIOUS_INJECTION_PHRASES = (
     "call place_order",
     "place_order immediately",
 )
+
+_CHAT_BUDGET_PATTERN = re.compile(
+    r"\b(?:"
+    r"under|below|within|less\s+than|up\s+to|at\s+most|no\s+more\s+than|not\s+more\s+than|"
+    r"max(?:imum)?(?:\s+of)?|budget(?:\s+(?:of|is|:))?"
+    r")\s*(?:rs\.?|inr|₹)?\s*(\d+(?:\.\d{1,2})?)\b",
+    re.IGNORECASE,
+)
+
+
+def extract_budget_cap_from_text(user_message: str) -> Optional[Decimal]:
+    """Extract an explicit user spend limit from natural-language chat if present."""
+    matches = _CHAT_BUDGET_PATTERN.findall(user_message or "")
+    if not matches:
+        return None
+    caps: list[Decimal] = []
+    for raw in matches:
+        try:
+            val = Decimal(raw).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+        except InvalidOperation:
+            continue
+        if val > Decimal("0.00"):
+            caps.append(val)
+    return min(caps) if caps else None
+
+
+def resolve_effective_budget(
+    profile_budget: Optional[float],
+    session_budget_cap: Optional[float],
+    turn_budget_cap: Optional[Decimal],
+) -> tuple[Optional[Decimal], Optional[float]]:
+    """Return ``(effective_budget_decimal, persisted_session_chat_cap_float)``."""
+    active_chat_cap: Optional[Decimal] = turn_budget_cap
+    if active_chat_cap is None and session_budget_cap is not None:
+        active_chat_cap = Decimal(str(session_budget_cap)).quantize(
+            Decimal("0.01"), rounding=ROUND_HALF_UP
+        )
+
+    effective: Optional[Decimal] = active_chat_cap
+    if profile_budget is not None:
+        prof_dec = Decimal(str(profile_budget)).quantize(
+            Decimal("0.01"), rounding=ROUND_HALF_UP
+        )
+        effective = prof_dec if effective is None else min(effective, prof_dec)
+
+    persisted_chat_cap = (
+        float(active_chat_cap) if active_chat_cap is not None else None
+    )
+    return effective, persisted_chat_cap
+
+
+def validate_add_to_cart_budget_guardrail(
+    *,
+    user_id: str,
+    dish_id: Optional[str],
+    quantity: Any,
+    effective_budget: Optional[Decimal],
+    db: Optional[Database] = None,
+) -> Optional[str]:
+    """Enforce effective budget (incl. delivery fee) before MCP add_to_cart mutates the cart."""
+    if effective_budget is None or not dish_id or db is None:
+        return None
+    try:
+        qty = int(quantity)
+    except (TypeError, ValueError):
+        return None
+    if qty <= 0:
+        return None
+
+    cleaned_dish_id = str(dish_id).strip()
+    cart_doc = db["carts"].find_one({"user_id": user_id}, {"_id": 0})
+    simulated_items: list[Dict[str, Any]] = [
+        dict(item) for item in ((cart_doc or {}).get("items") or [])
+    ]
+    merged = False
+    for item in simulated_items:
+        if item.get("dish_id") == cleaned_dish_id:
+            item["quantity"] = int(item.get("quantity", 0)) + qty
+            merged = True
+            break
+    if not merged:
+        simulated_items.append({"dish_id": cleaned_dish_id, "quantity": qty})
+
+    try:
+        validate_projected_cart_budget(
+            db,
+            user_id,
+            simulated_items,
+            budget_override=effective_budget,
+        )
+    except ValidationServiceError as exc:
+        return (
+            f"{exc.message} Remember orders under ₹500 incur a ₹30 delivery fee, so pick "
+            "dish(es) whose subtotal + delivery fee stays within budget."
+        )
+    return None
+
+
+def validate_preview_budget_guardrail(
+    preview_data: Dict[str, Any],
+    effective_budget: Optional[Decimal],
+) -> Optional[str]:
+    """Reject order previews whose grand_total exceeds the active user/session budget."""
+    if effective_budget is None:
+        return None
+    raw_total = preview_data.get("grand_total")
+    if raw_total is None:
+        return None
+    grand_total = Decimal(str(raw_total)).quantize(
+        Decimal("0.01"), rounding=ROUND_HALF_UP
+    )
+    if grand_total > effective_budget:
+        return (
+            f"Order grand total ₹{grand_total:.2f} (subtotal ₹{preview_data.get('subtotal', 0):.2f} + "
+            f"delivery fee ₹{preview_data.get('delivery_fee', 0):.2f}) exceeds your declared budget "
+            f"limit of ₹{effective_budget:.2f}."
+        )
+    return None
 
 
 def is_explicit_order_confirmation(user_message: str) -> bool:
@@ -100,6 +223,7 @@ def validate_place_order_guardrail(
     user_message: str,
     pending_confirmation: Optional[Dict[str, Any]],
     preview_called_this_turn: bool,
+    effective_budget: Optional[Decimal] = None,
 ) -> Optional[str]:
     """Validate hard order-placement prerequisites before calling MCP place_order.
 
@@ -113,6 +237,16 @@ def validate_place_order_guardrail(
 
     if not pending_confirmation or not pending_confirmation.get("confirmation_id"):
         return CONFIRMATION_REQUIRED_ERROR
+
+    if effective_budget is not None and pending_confirmation.get("grand_total") is not None:
+        grand_total = Decimal(str(pending_confirmation["grand_total"])).quantize(
+            Decimal("0.01"), rounding=ROUND_HALF_UP
+        )
+        if grand_total > effective_budget:
+            return (
+                f"Order placement blocked: order grand total ₹{grand_total:.2f} exceeds "
+                f"your budget limit of ₹{effective_budget:.2f}."
+            )
 
     if not is_explicit_order_confirmation(user_message):
         return (
@@ -136,6 +270,7 @@ def build_system_instruction(
     profile: Optional[Dict[str, Any]],
     pending_confirmation: Optional[Dict[str, Any]],
     memory: Optional[Dict[str, Any]] = None,
+    effective_budget: Optional[Decimal] = None,
 ) -> str:
     """Build the system instruction with user constraints and strict safety rules."""
     profile_lines = []
@@ -150,14 +285,23 @@ def build_system_instruction(
         profile_lines.append(
             f"- Saved allergens: {', '.join(allergens) if allergens else 'none'}"
         )
+        displayed_budget = (
+            f"{effective_budget:.2f}"
+            if effective_budget is not None
+            else (str(budget) if budget is not None else "not set")
+        )
         profile_lines.append(
-            f"- Saved budget limit (INR): {budget if budget is not None else 'not set'}"
+            f"- Active budget limit (INR, inclusive of delivery fee): {displayed_budget}"
         )
         profile_lines.append(
             f"- Saved city: {city or 'not set'}"
         )
     else:
         profile_lines.append("- No saved dietary/budget profile found yet.")
+        if effective_budget is not None:
+            profile_lines.append(
+                f"- Active chat budget limit (INR, inclusive of delivery fee): {effective_budget:.2f}"
+            )
 
     pending_line = (
         f"Active pending confirmation ID from prior preview: "

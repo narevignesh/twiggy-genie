@@ -66,6 +66,7 @@ def get_or_create_session(
                 "user_id": user_id,
                 "messages": [],
                 "pending_confirmation": None,
+                "budget_cap": None,
                 "created_at": now,
                 "updated_at": now,
             }
@@ -82,6 +83,7 @@ def get_or_create_session(
                 "user_id": user_id,
                 "messages": [],
                 "pending_confirmation": None,
+                "budget_cap": None,
                 "created_at": now,
                 "updated_at": now,
             }
@@ -107,6 +109,7 @@ def append_session_turn(
     assistant_reply: str,
     tools_called: List[Dict[str, Any]],
     pending_confirmation: Optional[Dict[str, Any]],
+    budget_cap: Optional[float] = None,
     db: Optional[Database] = None,
 ) -> Dict[str, Any]:
     """Persist user and assistant messages (never storing JWTs or secrets)."""
@@ -148,6 +151,7 @@ def append_session_turn(
                 "$set": {
                     "messages": messages,
                     "pending_confirmation": pending_confirmation,
+                    "budget_cap": budget_cap,
                     "updated_at": now,
                 }
             },
@@ -156,6 +160,7 @@ def append_session_turn(
             **existing,
             "messages": messages,
             "pending_confirmation": pending_confirmation,
+            "budget_cap": budget_cap,
             "updated_at": now,
         }
     except (ForbiddenError, NotFoundError, ValidationServiceError):

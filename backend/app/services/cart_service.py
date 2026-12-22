@@ -125,6 +125,62 @@ def _validate_user_profile_for_dish(
     validate_dish_diet_and_allergens(dish_doc, user_diet, user_allergens)
 
 
+def validate_projected_cart_budget(
+    target_db: Database,
+    user_id: str,
+    items: List[Dict[str, Any]],
+    budget_override: Optional[Decimal] = None,
+) -> None:
+    """Enforce that projected subtotal + delivery fee stays within user/session budget."""
+    profile = target_db["user_profiles"].find_one(
+        {"user_id": user_id}, {"_id": 0, "budget": 1}
+    )
+    raw_profile_budget = profile.get("budget") if profile else None
+
+    effective_budget: Optional[Decimal] = None
+    if raw_profile_budget is not None:
+        effective_budget = _to_decimal(raw_profile_budget)
+    if budget_override is not None:
+        override_dec = _to_decimal(budget_override)
+        effective_budget = (
+            override_dec
+            if effective_budget is None
+            else min(effective_budget, override_dec)
+        )
+
+    if effective_budget is None or not items:
+        return
+
+    dish_ids = [item["dish_id"] for item in items]
+    dish_docs = list(
+        target_db["dishes"].find(
+            {"id": {"$in": dish_ids}},
+            {"_id": 0, "id": 1, "price": 1},
+        )
+    )
+    prices = {doc["id"]: _to_decimal(doc["price"]) for doc in dish_docs}
+
+    subtotal = Decimal("0.00")
+    for item in items:
+        unit_price = prices.get(item["dish_id"])
+        if unit_price is None:
+            continue
+        subtotal += (unit_price * int(item["quantity"])).quantize(
+            _TWO_PLACES, rounding=ROUND_HALF_UP
+        )
+
+    delivery_fee = calculate_delivery_fee(subtotal)
+    grand_total = (subtotal + delivery_fee).quantize(
+        _TWO_PLACES, rounding=ROUND_HALF_UP
+    )
+    if grand_total > effective_budget:
+        raise ValidationServiceError(
+            f"Projected order grand total ₹{grand_total:.2f} "
+            f"(subtotal ₹{subtotal:.2f} + delivery fee ₹{delivery_fee:.2f}) "
+            f"exceeds your configured budget of ₹{effective_budget:.2f}."
+        )
+
+
 def _get_or_create_cart_doc(target_db: Database, user_id: str) -> Dict[str, Any]:
     ensure_cart_indexes(target_db)
     cart_doc = target_db["carts"].find_one({"user_id": user_id}, {"_id": 0})
@@ -412,6 +468,8 @@ def add_item_to_cart(
                 }
             )
 
+        validate_projected_cart_budget(target_db, user_id, existing_items)
+
         saved_doc = _save_cart_with_version(
             target_db,
             cart_doc,
@@ -467,6 +525,7 @@ def update_cart_item_quantity(
         )
         _validate_user_profile_for_dish(target_db, user_id, _dish_doc)
         target_item["quantity"] = payload.quantity
+        validate_projected_cart_budget(target_db, user_id, existing_items)
 
         saved_doc = _save_cart_with_version(
             target_db,
