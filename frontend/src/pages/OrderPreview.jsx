@@ -270,8 +270,10 @@ export default function OrderPreview() {
                           `Order total strictly exceeds ₹${preview.confirmation_threshold_inr}.`}
                       </div>
                     </div>
-                    <label className="d-flex align-items-center gap-2 text-white">
+                    <label htmlFor="preview-high-value-confirm" className="d-flex align-items-center gap-2 text-white">
                       <input
+                        id="preview-high-value-confirm"
+                        name="highValueConfirmed"
                         type="checkbox"
                         className="form-check-input mt-0"
                         checked={highValueConfirmed}
@@ -299,8 +301,10 @@ export default function OrderPreview() {
                   </div>
                 )}
 
-                <label className="d-flex align-items-center gap-2 mb-4 small text-white">
+                <label htmlFor="preview-order-confirm" className="d-flex align-items-center gap-2 mb-4 small text-white">
                   <input
+                    id="preview-order-confirm"
+                    name="orderConfirmed"
                     type="checkbox"
                     className="form-check-input mt-0"
                     checked={confirmed}

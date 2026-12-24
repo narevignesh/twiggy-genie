@@ -138,6 +138,7 @@ export default function Register() {
                       <User size={17} className="tg-input-icon" />
                       <input
                         id="reg-name"
+                        name="name"
                         type="text"
                         className="tg-input tg-input--with-icon"
                         placeholder="Nare Vignesh"
@@ -156,6 +157,7 @@ export default function Register() {
                       <Mail size={17} className="tg-input-icon" />
                       <input
                         id="reg-email"
+                        name="email"
                         type="email"
                         className="tg-input tg-input--with-icon"
                         placeholder="you@example.com"
@@ -174,6 +176,7 @@ export default function Register() {
                       <Lock size={17} className="tg-input-icon" />
                       <input
                         id="reg-pass"
+                        name="password"
                         type={showPass ? "text" : "password"}
                         className="tg-input tg-input--with-icon pe-5"
                         placeholder="Min 8 characters"
@@ -200,6 +203,7 @@ export default function Register() {
                       <Lock size={17} className="tg-input-icon" />
                       <input
                         id="reg-confirm"
+                        name="confirmPassword"
                         type={showPass ? "text" : "password"}
                         className="tg-input tg-input--with-icon"
                         placeholder="Re-enter password"
@@ -218,6 +222,7 @@ export default function Register() {
                     </label>
                     <select
                       id="reg-city"
+                      name="city"
                       className="tg-input"
                       value={form.city}
                       onChange={(e) => updateField("city", e.target.value)}
@@ -236,6 +241,7 @@ export default function Register() {
                     </label>
                     <select
                       id="reg-diet"
+                      name="diet"
                       className="tg-input"
                       value={form.diet}
                       onChange={(e) => updateField("diet", e.target.value)}
@@ -253,6 +259,7 @@ export default function Register() {
                     </label>
                     <input
                       id="reg-allergens"
+                      name="allergens"
                       type="text"
                       className="tg-input"
                       placeholder="e.g. peanut, dairy"
@@ -267,6 +274,7 @@ export default function Register() {
                     </label>
                     <input
                       id="reg-budget"
+                      name="budget"
                       type="number"
                       min="1"
                       className="tg-input"
@@ -283,6 +291,7 @@ export default function Register() {
                     </label>
                     <input
                       id="reg-address"
+                      name="deliveryAddress"
                       type="text"
                       className="tg-input"
                       placeholder="100 Feet Road, Indiranagar"
@@ -293,8 +302,10 @@ export default function Register() {
                 </div>
 
                 <div className="my-4">
-                  <label className="d-inline-flex align-items-start gap-2 small text-secondary">
+                  <label htmlFor="reg-terms" className="d-inline-flex align-items-start gap-2 small text-secondary">
                     <input
+                      id="reg-terms"
+                      name="acceptedTerms"
                       type="checkbox"
                       className="form-check-input mt-1"
                       checked={form.acceptedTerms}

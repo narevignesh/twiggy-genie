@@ -97,6 +97,7 @@ export default function Login() {
                     <Mail size={17} className="tg-input-icon" />
                     <input
                       id="login-email"
+                      name="email"
                       type="email"
                       autoComplete="email"
                       className="tg-input tg-input--with-icon"
@@ -118,6 +119,7 @@ export default function Login() {
                     <Lock size={17} className="tg-input-icon" />
                     <input
                       id="login-password"
+                      name="password"
                       type={showPassword ? "text" : "password"}
                       autoComplete="current-password"
                       className="tg-input tg-input--with-icon pe-5"

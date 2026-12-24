@@ -616,6 +616,8 @@ export default function AIChat() {
               }}
             >
               <input
+                id="ai-chat-message"
+                name="message"
                 type="text"
                 className="tg-input flex-grow-1"
                 placeholder="Ask Genie for restaurants, veg dishes, cart actions, or tracking..."

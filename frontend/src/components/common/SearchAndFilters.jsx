@@ -1,16 +1,24 @@
+import { useId } from "react";
 import { Search, SlidersHorizontal } from "lucide-react";
 
 export function SearchBar({
+  id,
+  name = "search",
   value,
   onChange,
   placeholder = "Search restaurants, cuisines, or dishes...",
   onFilterClick,
 }) {
+  const generatedId = useId();
+  const inputId = id || generatedId;
+
   return (
     <div className="d-flex align-items-center gap-2">
       <div className="tg-input-wrap flex-grow-1">
         <Search size={18} className="tg-input-icon" />
         <input
+          id={inputId}
+          name={name}
           type="search"
           className="tg-input tg-input--with-icon"
           value={value}

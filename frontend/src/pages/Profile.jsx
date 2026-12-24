@@ -291,8 +291,12 @@ export default function Profile() {
       >
         <form onSubmit={handleSave} className="d-flex flex-column gap-3">
           <div>
-            <label className="form-label small tg-text-lavender">Dietary Preference</label>
+            <label htmlFor="profile-diet" className="form-label small tg-text-lavender">
+              Dietary Preference
+            </label>
             <select
+              id="profile-diet"
+              name="diet"
               className="tg-input"
               value={draft.diet}
               onChange={(e) => setDraft({ ...draft, diet: e.target.value })}
@@ -304,10 +308,12 @@ export default function Profile() {
             </select>
           </div>
           <div>
-            <label className="form-label small tg-text-lavender">
+            <label htmlFor="profile-allergens" className="form-label small tg-text-lavender">
               Allergens (comma-separated)
             </label>
             <input
+              id="profile-allergens"
+              name="allergens"
               type="text"
               className="tg-input"
               placeholder="peanut, dairy, shellfish"
@@ -316,8 +322,12 @@ export default function Profile() {
             />
           </div>
           <div>
-            <label className="form-label small tg-text-lavender">Budget Ceiling (₹)</label>
+            <label htmlFor="profile-budget" className="form-label small tg-text-lavender">
+              Budget Ceiling (₹)
+            </label>
             <input
+              id="profile-budget"
+              name="budget"
               type="number"
               min="1"
               className="tg-input"
@@ -327,8 +337,12 @@ export default function Profile() {
             />
           </div>
           <div>
-            <label className="form-label small tg-text-lavender">City</label>
+            <label htmlFor="profile-city" className="form-label small tg-text-lavender">
+              City
+            </label>
             <input
+              id="profile-city"
+              name="city"
               type="text"
               className="tg-input"
               value={draft.city}
@@ -336,8 +350,12 @@ export default function Profile() {
             />
           </div>
           <div>
-            <label className="form-label small tg-text-lavender">Delivery Address</label>
+            <label htmlFor="profile-address" className="form-label small tg-text-lavender">
+              Delivery Address
+            </label>
             <input
+              id="profile-address"
+              name="deliveryAddress"
               type="text"
               className="tg-input"
               value={draft.deliveryAddress}

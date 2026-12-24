@@ -125,6 +125,8 @@ export default function Menu() {
         <div className="row g-3 align-items-center mb-3">
           <div className="col-md-5">
             <select
+              id="menu-restaurant-select"
+              name="restaurantId"
               className="tg-input"
               aria-label="Select restaurant"
               value={selectedRestaurantId}
