@@ -4,6 +4,24 @@
 
 ---
 
+## Live Demo
+
+| Service | Live URL | Notes |
+| :--- | :--- | :--- |
+| **Live Web App (Vercel)** | https://twiggy-genie-sigma-mauve.vercel.app | React + Vite 12-route SPA connected to Render |
+| **Backend API (Render)** | https://twiggy-genie-backend-13qy.onrender.com | Unified FastAPI + FastMCP + Gemini AI service |
+| **API Documentation (Swagger)** | https://twiggy-genie-backend-13qy.onrender.com/docs | Interactive REST API documentation |
+| **OpenAPI Schema** | https://twiggy-genie-backend-13qy.onrender.com/openapi.json | Machine-readable OpenAPI specification |
+| **MCP Endpoint (Streamable HTTP)** | https://twiggy-genie-backend-13qy.onrender.com/mcp | Requires Bearer JWT (`mcp:tools` scope) |
+| **Backend Health** | https://twiggy-genie-backend-13qy.onrender.com/health | Liveness check (`200 OK`) |
+| **Database Health** | https://twiggy-genie-backend-13qy.onrender.com/health/database | Verifies live MongoDB Atlas connectivity |
+
+> **MCP Evaluator Note:** Direct unauthenticated requests to `https://twiggy-genie-backend-13qy.onrender.com/mcp` return `401 Unauthorized`. Obtain a temporary evaluation JWT via `POST https://twiggy-genie-backend-13qy.onrender.com/api/eval/token` (or log in via `POST /api/auth/login`) before connecting. See the **[MCP Evaluation Guide](docs/MCP_EVALUATION_GUIDE.md)** for full instructions, Python SDK connection steps, and all 8 tool schemas.
+>
+> **Hosting Note:** Render free-tier services may take ~30–50 seconds to wake up on the first request after idle periods.
+
+---
+
 ## Project Objective & Tech Stack
 
 - **Objective:** Enable users to discover restaurants, explore dietary-compliant menus, manage carts, preview orders safely, and place/track/cancel food orders either via REST APIs, a React web app, or natural-language conversation with an AI assistant powered by MCP tools—while strictly enforcing dietary, Jain, allergen, budget, and explicit confirmation (`> ₹2,000`) guardrails.
@@ -13,8 +31,8 @@
 - **MCP Server:** Official `mcp` SDK (`FastMCP`) mounted at `/mcp` via Streamable HTTP inside the same FastAPI app
 - **AI Agent:** Official `google-genai` SDK (`gemini-3.5-flash-lite` default) with streaming (`POST /api/agent/chat/stream`), native function calling over `/mcp`, and user-scoped preference memory (`agent_memories`)
 - **Frontend:** React 19, Vite 6, React Router, Axios + Fetch SSE streaming, Bootstrap 5 + custom midnight-violet glassmorphism CSS, Lucide React, Framer Motion
-- **Testing & Quality:** `pytest` (`InMemoryDatabase` fixture), headless Chrome E2E (`verify_e2e_browser.mjs`), opt-in live Gemini smoke & M6 evaluators, and isolated temp-DB Atlas verification
-- **Hosting Targets:** Render (unified FastAPI/MCP backend) + Vercel (React SPA) — local development & verification complete; cloud deployment not yet performed
+- **Testing & Quality:** `pytest` (`InMemoryDatabase` fixture), headless Chrome E2E (`verify_e2e_browser.mjs` & `verify_e2e_regression.mjs`), opt-in live Gemini smoke & M6 evaluators, and isolated temp-DB Atlas verification
+- **Live Hosting:** **Render** (`https://twiggy-genie-backend-13qy.onrender.com`) + **Vercel** (`https://twiggy-genie-sigma-mauve.vercel.app`) + **MongoDB Atlas**
 
 ---
 
@@ -127,7 +145,7 @@ FastMCP runs inside `backend/app/main.py` at `/mcp` (Streamable HTTP). Every too
 | `track_order` | `order_id` | Return user-owned order and simulated `status_history` |
 | `cancel_order` | `order_id`, optional `reason` | Cancel eligible `PLACED`/`ACCEPTED` orders (no refund support) |
 
-See [agent/README.md](agent/README.md) for detailed Gemini AI agent safety rules (`preview_order` before `place_order`, rejecting vague confirmations like `"looks good"`, prompt-injection sandboxing, and provider error mapping).
+See [docs/MCP_EVALUATION_GUIDE.md](docs/MCP_EVALUATION_GUIDE.md) for live `/mcp` evaluation against `https://twiggy-genie-backend-13qy.onrender.com/mcp` and [agent/README.md](agent/README.md) for detailed Gemini AI agent safety rules (`preview_order` before `place_order`, rejecting vague confirmations like `"looks good"`, prompt-injection sandboxing, and provider error mapping).
 
 ---
 
@@ -155,11 +173,13 @@ python backend\scripts\verify_database.py
 uvicorn app.main:app --app-dir backend --reload
 ```
 
-Target production command (single Render Web Service, **not yet deployed**):
+Production command (live on Render at `https://twiggy-genie-backend-13qy.onrender.com`, configured via [`render.yaml`](render.yaml)):
 
 ```bash
 uvicorn app.main:app --app-dir backend --host 0.0.0.0 --port $PORT
 ```
+
+The React frontend is deployed separately on **Vercel** (`https://twiggy-genie-sigma-mauve.vercel.app`) with `Root Directory: frontend`, [`frontend/vercel.json`](frontend/vercel.json), and `VITE_API_BASE_URL=https://twiggy-genie-backend-13qy.onrender.com`. See [docs/RENDER_DEPLOYMENT.md](docs/RENDER_DEPLOYMENT.md) and [frontend/README.md](frontend/README.md) for full deployment details.
 
 ---
 
@@ -169,7 +189,7 @@ Twiggy Genie separates isolated offline verification from live external service 
 
 | Check Type | Command | What It Verifies & Latest Verified Result |
 | :--- | :--- | :--- |
-| **Automated Backend Suite** *(Isolated `InMemoryDatabase`)* | `.\.venv\Scripts\python.exe -m pytest backend\tests -v` | Covers auth/eval token (`eggetarian`), profiles/memory, restaurants (`max_eta`/`max_prep_minutes`/`max_distance_km`), menus, cart `replace_quantity`/`replace_cart` & diet/allergen/budget guardrails, order preview/placement/transactions/SSE, E2E & security, CORS, `/mcp`, and Gemini agent/streaming. Latest result: **`97 passed, 1 skipped`** (`test_agent_live_gemini_smoke`), `1` `StarletteDeprecationWarning`. |
+| **Automated Backend Suite** *(Isolated `InMemoryDatabase`)* | `.\.venv\Scripts\python.exe -m pytest backend\tests -v` | Covers auth/eval token (`eggetarian`), profiles/memory, restaurants (`max_eta`/`max_prep_minutes`/`max_distance_km`), menus, cart `replace_quantity`/`replace_cart` & diet/allergen/budget guardrails, order preview/placement/transactions/SSE, E2E & security, CORS, `/mcp`, and Gemini agent/streaming. Latest result: **`106 passed, 1 skipped`** (`test_agent_live_gemini_smoke`), `1` `StarletteDeprecationWarning`. |
 | **Live Gemini Smoke Test** *(Opt-in external API + `InMemoryDatabase`)* | `$env:RUN_LIVE_GEMINI_TESTS="1"; .\.venv\Scripts\python.exe -m pytest backend\tests\test_agent.py -k live_gemini_smoke -v` | Exercises real `generativelanguage.googleapis.com` (`gemini-3.5-flash-lite`), Bearer JWT auth, and `/mcp` tool discovery without placing any real order. Latest result: **`1 passed, 14 deselected`**. |
 | **Backend Guardrail Evaluator** *(Offline REST + `InMemoryDatabase`)* | `.\.venv\Scripts\python.exe backend\scripts\evaluate_backend_intents.py` | Evaluates deterministic backend/service guardrails against `intents.json`: **`34/34` (`100.0%`) backend-evaluated intents passed**, **`6` clarification intents** separated for the agent evaluator. |
 | **M6 Agent Evaluator (Offline & `--live`)** *(Exercises `POST /api/eval/token` + `/api/agent/chat` + `/mcp`)* | `.\.venv\Scripts\python.exe backend\scripts\evaluate_agent.py` *(or `--live --limit 10`)* | Offline across `40` intents: **`40/40` (`100.0%`) Task Success, `0/40` (`0.0%`) Constraint Violations, `6/6` clarification, `2.85` avg tool calls (`114/114`), `879.2 ms` avg / `1313.7 ms` p95**. Live `--live --limit 10` sample (`gemini-3.5-flash-lite`): **`7/10` (`70.0%`) Task Success (`7/7` on non-rate-limited calls; intents 8–10 hit upstream `HTTP 429` quota errors), `0/10` (`0.0%`) Constraint Violations, `10/10` guardrails, `1/1 (100.0%)` clarification accuracy, `3.80` avg tool calls (`37/38`), `212,552` prompt / `2,218` completion tokens (`$0.022142`)**. |
@@ -181,7 +201,7 @@ Twiggy Genie separates isolated offline verification from live external service 
 
 ## Known Limitations
 
-- **Not Deployed Yet:** Neither Render (backend/MCP) nor Vercel (frontend) cloud deployment has been performed yet; everything has been verified locally and against MongoDB Atlas.
+- **Live Deployment Status:** Both **Render** (`https://twiggy-genie-backend-13qy.onrender.com`, unified FastAPI + `/mcp` + Atlas) and **Vercel** (`https://twiggy-genie-sigma-mauve.vercel.app`, React SPA) are live and verified end-to-end (`frontend/scripts/verify_e2e_regression.mjs` + authenticated `mcp` SDK checks against `/mcp`). Render free-tier containers may sleep after inactivity (~30–50s cold start).
 - **Simulated Order Tracking:** Order status updates use persisted database transitions pushed via SSE (`simulated_tracking: true`), not real courier GPS telemetry.
 - **No Payments / Refunds:** Checkout confirmations authorize simulated orders; payment gateways and refund processing are not implemented (`refund_supported: false`).
 - **Live LLM Variability:** Live Gemini (`gemini-3.5-flash-lite`) occasionally exhibits upstream `503` capacity spikes (mitigated with 3-attempt backoff retries) and may under-account for the ₹30 delivery fee on in-chat natural-language spend caps unless set in `profile.budget`.
@@ -190,10 +210,12 @@ Twiggy Genie separates isolated offline verification from live external service 
 
 ## AI Usage & Documentation
 
+- [MCP Evaluation Guide](docs/MCP_EVALUATION_GUIDE.md)
 - [AI Usage Log](AI_USAGE.md)
 - [System Architecture](ARCHITECTURE.md)
 - [Gemini AI Agent Documentation](agent/README.md)
 - [Phase 1 Setup Guide](docs/PHASE1_SETUP.md)
 - [Render Backend Deployment Guide](docs/RENDER_DEPLOYMENT.md)
+- [Frontend Deployment & Setup](frontend/README.md)
 - [Render Blueprint](render.yaml)
 - [Environment Template](backend/.env.example)

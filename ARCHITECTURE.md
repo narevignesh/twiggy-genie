@@ -1,6 +1,6 @@
 # Twiggy Genie — System Architecture
 
-> **Status Notice:** All core backend modules (`Phase 1`, `Modules 2.1–2.9`, `/api/eval/token`, `max_eta`, add-to-cart safety guardrails, SSE agent streaming, preference memory, and live order tracking SSE) and the 12-route **React frontend** (`frontend/`) are implemented and verified locally + against MongoDB Atlas. Cloud deployment (Render + Vercel) is not yet performed.
+> **Status Notice:** **Twiggy Genie is deployed live in production.** The unified **FastAPI + FastMCP + Gemini AI** backend runs on **Render** (`https://twiggy-genie-backend-13qy.onrender.com`), the 12-route **React + Vite** frontend runs on **Vercel** (`https://twiggy-genie-sigma-mauve.vercel.app`), and data is hosted on **MongoDB Atlas** (`twiggy_genie`).
 
 ---
 
@@ -11,8 +11,8 @@ All backend capabilities—REST APIs, Streamable HTTP MCP server (`/mcp`), Gemin
 ```mermaid
 flowchart TD
     UserClient["User / External MCP Client"]
-    FutureUI["React SPA (frontend/)"]
-    FastAPIApp["Single FastAPI Application (backend/app/main.py)"]
+    FutureUI["React SPA on Vercel<br/>(twiggy-genie-sigma-mauve.vercel.app)"]
+    FastAPIApp["Single FastAPI Application on Render<br/>(twiggy-genie-backend-13qy.onrender.com)"]
     REST["REST APIs (backend/app/api/)"]
     MCP["MCP Server at /mcp (backend/app/mcp/)"]
     Agent["Gemini Agent Orchestrator (backend/app/agent/)"]
@@ -167,11 +167,12 @@ MongoDB Atlas database `twiggy_genie` contains **10 collections** (`users`, `use
 
 ---
 
-## Architectural Trade-Offs & Planned Deployment
+## Architectural Trade-Offs & Production Deployment
 
 - **Unified FastAPI + MCP Process vs. Separate Microservices:** Running `/mcp` inside the same FastAPI process avoids network hops, duplicated validation logic, and multi-service hosting complexity on Render, at the cost of coupling backend and MCP scaling into one process.
 - **In-Process `ASGITransport` MCP Client for Gemini Agent:** `MCPToolClient` exercises the genuine FastMCP Streamable HTTP protocol + JWT `TwiggyTokenVerifier` stack without requiring loopback HTTP sockets inside serverless/container environments, while still isolating business rules in shared services.
-- **Planned Deployment Topology (Not Yet Deployed):**
-  - **Backend (`backend/`):** Single **Render Web Service** running `uvicorn app.main:app --app-dir backend --host 0.0.0.0 --port $PORT`.
+- **Live Production Deployment Topology:**
+  - **Backend + MCP (`backend/`):** Deployed as a single **Render Web Service** (`https://twiggy-genie-backend-13qy.onrender.com`) running `uvicorn app.main:app --app-dir backend --host 0.0.0.0 --port $PORT`, exposing REST APIs, `/docs`, `/health`, `/health/database`, and authenticated `/mcp`.
   - **Database:** **MongoDB Atlas** (`twiggy_genie` cluster).
-  - **Frontend (`frontend/`):** React single-page application ready to be deployed separately on **Vercel**.
+  - **Frontend (`frontend/`):** Deployed separately on **Vercel** (`https://twiggy-genie-sigma-mauve.vercel.app`) with `Root Directory: frontend`, [`frontend/vercel.json`](frontend/vercel.json) SPA rewrites, and `VITE_API_BASE_URL=https://twiggy-genie-backend-13qy.onrender.com`.
+  - **External MCP Evaluation:** See [`docs/MCP_EVALUATION_GUIDE.md`](docs/MCP_EVALUATION_GUIDE.md) for `/api/eval/token` and Bearer JWT setup against `https://twiggy-genie-backend-13qy.onrender.com/mcp`.

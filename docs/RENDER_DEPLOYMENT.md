@@ -83,27 +83,41 @@ Configure all values in **Render Dashboard → Environment** (never commit real 
 
 ---
 
+## Live Production Deployment
+
+- **Live Backend API + MCP (Render):** `https://twiggy-genie-backend-13qy.onrender.com`
+- **Live Frontend SPA (Vercel):** `https://twiggy-genie-sigma-mauve.vercel.app` (`Root Directory: frontend`, [`frontend/vercel.json`](../frontend/vercel.json), `VITE_API_BASE_URL=https://twiggy-genie-backend-13qy.onrender.com`)
+- **Health Check:** https://twiggy-genie-backend-13qy.onrender.com/health
+- **Database Readiness:** https://twiggy-genie-backend-13qy.onrender.com/health/database
+- **Swagger UI:** https://twiggy-genie-backend-13qy.onrender.com/docs
+- **OpenAPI JSON:** https://twiggy-genie-backend-13qy.onrender.com/openapi.json
+- **MCP Endpoint:** `https://twiggy-genie-backend-13qy.onrender.com/mcp`
+
+> For step-by-step evaluator instructions on authenticating and testing all 8 MCP tools against the live Render deployment, see [`docs/MCP_EVALUATION_GUIDE.md`](MCP_EVALUATION_GUIDE.md).
+
+---
+
 ## MCP Usage (Unified Endpoint)
 
 Because FastMCP is mounted inside the same FastAPI process, the remote Streamable HTTP MCP server runs at:
 
 ```text
-https://YOUR-RENDER-SERVICE.onrender.com/mcp
+https://twiggy-genie-backend-13qy.onrender.com/mcp
 ```
 
 - **Transport:** Streamable HTTP (`POST`, `GET`, `DELETE`, `OPTIONS`)
 - **Authentication:** `Authorization: Bearer <jwt>` obtained from `POST /api/auth/login`, `POST /api/auth/register`, or `POST /api/eval/token` (all issue the required `mcp:tools` scope).
 - **Tools Exposed (`8`):** `search_restaurants`, `get_menu`, `add_to_cart`, `view_cart`, `preview_order`, `place_order`, `track_order`, `cancel_order`.
-- Once your Vercel domain is live, remember to update `CORS_ORIGINS` (exact Vercel origin, e.g., `https://your-app.vercel.app`) and `PUBLIC_BASE_URL` (`https://YOUR-RENDER-SERVICE.onrender.com`) in Render, then restart/redeploy the service.
+- Production `CORS_ORIGINS` on Render includes `http://localhost:5173`, `http://127.0.0.1:5173`, and `https://twiggy-genie-sigma-mauve.vercel.app`, with `PUBLIC_BASE_URL=https://twiggy-genie-backend-13qy.onrender.com`.
 
 ---
 
 ## Deployment Verification Checklist
 
-After deploying on Render (`BASE_URL=https://YOUR-RENDER-SERVICE.onrender.com`), verify in order:
+After deploying on Render (`BASE_URL=https://twiggy-genie-backend-13qy.onrender.com`), verify in order:
 
 ```powershell
-$BASE = "https://YOUR-RENDER-SERVICE.onrender.com"
+$BASE = "https://twiggy-genie-backend-13qy.onrender.com"
 
 # 1. Health & Database Readiness & OpenAPI Docs
 Invoke-RestMethod "$BASE/health"

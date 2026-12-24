@@ -18,6 +18,13 @@ Single-page React 18 + Vite application for **Twiggy Genie**, integrated with th
 - Live streaming Gemini AI chat (`POST /api/agent/chat/stream`) with real-time MCP tool traces, embedded **Live Cart** panel, and multi-turn order confirmation
 - Simulated order lifecycle tracking with live SSE updates (`GET /api/orders/{order_id}/stream`), cancellation (`PLACED`/`ACCEPTED`), and user-scoped AI Preference Memory controls (`/profile`)
 
+## Live Deployment
+
+- **Production Web App (Vercel):** https://twiggy-genie-sigma-mauve.vercel.app
+- **Production Backend API (Render):** https://twiggy-genie-backend-13qy.onrender.com
+- **Environment Variable:** `VITE_API_BASE_URL` points production builds to `https://twiggy-genie-backend-13qy.onrender.com` (falling back to `http://127.0.0.1:8000` locally).
+- **SPA Routing:** [`vercel.json`](vercel.json) rewrites all client-side routes to `/index.html` so direct page loads and refreshes work across all 12 React Router routes.
+
 ## Commands
 
 ```powershell

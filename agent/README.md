@@ -1,6 +1,6 @@
 # Twiggy Genie — Gemini AI Agent
 
-The Gemini AI conversational ordering agent is implemented inside the unified backend at [`backend/app/agent/`](../backend/app/agent/__init__.py) alongside the FastAPI REST API (`backend/app/api/`) and FastMCP Streamable HTTP server (`/mcp` in `backend/app/mcp/`).
+The Gemini AI conversational ordering agent is implemented inside the unified backend at [`backend/app/agent/`](../backend/app/agent/__init__.py) alongside the FastAPI REST API (`backend/app/api/`) and FastMCP Streamable HTTP server (`/mcp` in `backend/app/mcp/`). It is live in production on **Render** (`https://twiggy-genie-backend-13qy.onrender.com`) and powers the **AI Genie** chat experience on **Vercel** (`https://twiggy-genie-sigma-mauve.vercel.app`). For external MCP client authentication and tool testing against `/mcp`, see [`docs/MCP_EVALUATION_GUIDE.md`](../docs/MCP_EVALUATION_GUIDE.md).
 
 ## Overview & Model Configuration
 
