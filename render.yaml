@@ -1,0 +1,52 @@
+# Render Blueprint for Twiggy Genie unified FastAPI + FastMCP (/mcp) backend
+# Note: Actual secrets (MONGODB_URI, GEMINI_API_KEY, JWT_SECRET) and final CORS_ORIGINS / PUBLIC_BASE_URL
+# must be filled in securely inside the Render Dashboard (sync: false).
+
+services:
+  - type: web
+    name: twiggy-genie-backend
+    runtime: python
+    plan: free
+    branch: main
+    buildCommand: pip install -r backend/requirements.txt
+    startCommand: uvicorn app.main:app --app-dir backend --host 0.0.0.0 --port $PORT
+    healthCheckPath: /health
+    envVars:
+      - key: PYTHON_VERSION
+        value: 3.11.9
+      - key: APP_ENV
+        value: production
+      - key: LOG_LEVEL
+        value: INFO
+      - key: MONGODB_URI
+        sync: false
+      - key: MONGODB_DATABASE
+        value: twiggy_genie
+      - key: GEMINI_API_KEY
+        sync: false
+      - key: GEMINI_MODEL
+        value: gemini-3.5-flash-lite
+      - key: JWT_SECRET
+        sync: false
+      - key: JWT_ALGORITHM
+        value: HS256
+      - key: JWT_EXPIRE_MINUTES
+        value: "1440"
+      - key: CORS_ORIGINS
+        sync: false
+      - key: PUBLIC_BASE_URL
+        sync: false
+      - key: APP_CURRENCY
+        value: INR
+      - key: DELIVERY_FEE_INR
+        value: "30.0"
+      - key: FREE_DELIVERY_THRESHOLD_INR
+        value: "500.0"
+      - key: MAX_CART_ITEM_QUANTITY
+        value: "50"
+      - key: ORDER_CONFIRMATION_TTL_MINUTES
+        value: "10"
+      - key: HIGH_VALUE_CONFIRMATION_THRESHOLD_INR
+        value: "2000.0"
+      - key: AGENT_MAX_TOOL_ITERATIONS
+        value: "8"

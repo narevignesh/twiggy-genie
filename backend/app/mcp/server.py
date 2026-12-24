@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from typing import Annotated, Any, Callable, Dict, List, Literal, Optional, TypeVar
+from urllib.parse import urlparse
 
 from mcp.server.auth.settings import AuthSettings
 from mcp.server.fastmcp import FastMCP
@@ -104,9 +105,15 @@ def create_mcp_server() -> FastMCP:
     """Construct and configure the FastMCP server with Bearer JWT auth and all 8 tools."""
     _install_streamable_http_cleanup_fix()
     settings = get_settings()
+    allowed_hosts = list(settings.mcp_allowed_hosts)
+    if allowed_hosts:
+        public_host = urlparse(settings.public_base_url).netloc
+        for internal_host in ("testserver", public_host):
+            if internal_host and internal_host not in allowed_hosts:
+                allowed_hosts.append(internal_host)
     transport_security = TransportSecuritySettings(
-        enable_dns_rebinding_protection=bool(settings.mcp_allowed_hosts),
-        allowed_hosts=list(settings.mcp_allowed_hosts),
+        enable_dns_rebinding_protection=bool(allowed_hosts),
+        allowed_hosts=allowed_hosts,
     )
 
     server = FastMCP(
@@ -118,7 +125,7 @@ def create_mcp_server() -> FastMCP:
         streamable_http_path="/mcp",
         token_verifier=TwiggyTokenVerifier(get_mcp_db),
         auth=AuthSettings(
-            issuer_url="http://localhost:8000",
+            issuer_url=settings.public_base_url,
             resource_server_url=None,
             validate_token_resource=False,
             required_scopes=["mcp:tools"],

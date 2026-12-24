@@ -194,4 +194,6 @@ Twiggy Genie separates isolated offline verification from live external service 
 - [System Architecture](ARCHITECTURE.md)
 - [Gemini AI Agent Documentation](agent/README.md)
 - [Phase 1 Setup Guide](docs/PHASE1_SETUP.md)
+- [Render Backend Deployment Guide](docs/RENDER_DEPLOYMENT.md)
+- [Render Blueprint](render.yaml)
 - [Environment Template](backend/.env.example)

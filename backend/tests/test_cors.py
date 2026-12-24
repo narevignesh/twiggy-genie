@@ -63,3 +63,48 @@ def test_cors_rejects_unconfigured_origin(client):
 
     get_resp = client.get("/health", headers={"Origin": bad_origin})
     assert get_resp.headers.get("access-control-allow-origin") is None
+
+
+def test_cors_parses_comma_separated_env_and_strips_trailing_slashes(monkeypatch):
+    monkeypatch.setenv(
+        "CORS_ORIGINS",
+        "http://localhost:5173/, https://twiggy-genie.vercel.app/",
+    )
+    get_settings.cache_clear()
+    try:
+        settings = Settings()
+        assert settings.cors_origins == [
+            "http://localhost:5173",
+            "https://twiggy-genie.vercel.app",
+        ]
+    finally:
+        get_settings.cache_clear()
+
+
+def test_cors_preflight_allows_mcp_and_auth_headers_and_exposes_session_id(client):
+    resp = client.options(
+        "/mcp",
+        headers={
+            "Origin": "http://localhost:5173",
+            "Access-Control-Request-Method": "POST",
+            "Access-Control-Request-Headers": "authorization,content-type,mcp-session-id,mcp-protocol-version",
+        },
+    )
+    assert resp.status_code == 200
+    assert resp.headers.get("access-control-allow-origin") == "http://localhost:5173"
+    allowed_methods = (resp.headers.get("access-control-allow-methods") or "").upper()
+    for method in ("GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"):
+        assert method in allowed_methods
+    allowed_headers = (resp.headers.get("access-control-allow-headers") or "").lower()
+    assert "authorization" in allowed_headers
+    assert "content-type" in allowed_headers
+    assert "mcp-session-id" in allowed_headers
+    assert "mcp-protocol-version" in allowed_headers
+
+    actual = client.post(
+        "/mcp",
+        headers={"Origin": "http://localhost:5173", "Content-Type": "application/json"},
+        json={},
+    )
+    exposed = (actual.headers.get("access-control-expose-headers") or "").lower()
+    assert "mcp-session-id" in exposed

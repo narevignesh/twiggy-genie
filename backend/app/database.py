@@ -1,5 +1,6 @@
 """Synchronous MongoDB Atlas client management and health utilities."""
 
+import logging
 import re
 from typing import Any, Dict, Optional, Tuple
 from urllib.parse import urlparse
@@ -10,6 +11,8 @@ from pymongo.database import Database
 from pymongo.errors import CollectionInvalid, PyMongoError
 
 from app.config import get_settings
+
+logger = logging.getLogger("twiggy_genie.database")
 
 REQUIRED_COLLECTIONS: Tuple[str, ...] = (
     "users",
@@ -65,6 +68,11 @@ def get_mongo_client() -> MongoClient:
         connectTimeoutMS=10000,
         socketTimeoutMS=30000,
     )
+    logger.info(
+        "Initialized MongoDB Atlas client for database=%s cluster_host=%s",
+        settings.mongodb_database,
+        get_cluster_host() or "unknown",
+    )
     return _client
 
 
@@ -111,11 +119,36 @@ def ping_database() -> Tuple[bool, Dict[str, Any]]:
             "cluster_host": host,
         }
     except (PyMongoError, ValueError) as exc:
+        sanitized = _sanitize_error(exc)
+        logger.warning(
+            "MongoDB ping failed for database=%s cluster_host=%s: %s",
+            settings.mongodb_database,
+            host or "unknown",
+            sanitized,
+        )
         return False, {
             "connected": False,
             "database": settings.mongodb_database,
             "cluster_host": host,
-            "error": _sanitize_error(exc),
+            "error": (
+                "Database connectivity check failed."
+                if settings.is_production()
+                else sanitized
+            ),
+        }
+    except Exception as exc:
+        sanitized = _sanitize_error(exc)
+        logger.warning(
+            "Unexpected database ping failure for database=%s cluster_host=%s: %s",
+            settings.mongodb_database,
+            host or "unknown",
+            sanitized,
+        )
+        return False, {
+            "connected": False,
+            "database": settings.mongodb_database,
+            "cluster_host": host,
+            "error": "Database connectivity check failed.",
         }
 
 
@@ -125,3 +158,4 @@ def close_mongo_client() -> None:
     if _client is not None:
         _client.close()
         _client = None
+        logger.info("Closed MongoDB Atlas client connection pool.")
