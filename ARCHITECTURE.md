@@ -11,8 +11,8 @@ All backend capabilities—REST APIs, Streamable HTTP MCP server (`/mcp`), Gemin
 ```mermaid
 flowchart TD
     UserClient["User / External MCP Client"]
-    FutureUI["React SPA on Vercel<br/>(twiggy-genie-sigma-mauve.vercel.app)"]
-    FastAPIApp["Single FastAPI Application on Render<br/>(twiggy-genie-backend-13qy.onrender.com)"]
+    FutureUI["React SPA on Vercel (twiggy-genie-sigma-mauve.vercel.app)"]
+    FastAPIApp["Single FastAPI Application on Render (twiggy-genie-backend-13qy.onrender.com)"]
     REST["REST APIs (backend/app/api/)"]
     MCP["MCP Server at /mcp (backend/app/mcp/)"]
     Agent["Gemini Agent Orchestrator (backend/app/agent/)"]
@@ -79,7 +79,7 @@ sequenceDiagram
 ## Backend Layer Architecture (`backend/`)
 
 ### 1. Single Application Entry Point (`backend/app/main.py`)
-- Intended deployment target: a **single Render Web Service**:
+- Live production deployment on a **single Render Web Service** (`https://twiggy-genie-backend-13qy.onrender.com`):
   ```bash
   uvicorn app.main:app --app-dir backend --host 0.0.0.0 --port $PORT
   ```
@@ -130,6 +130,18 @@ Both REST handlers (`backend/app/api/`) and MCP tools (`backend/app/mcp/server.p
 
 ---
 
+## Frontend Architecture (`frontend/`)
+
+The frontend is a standalone **React 19 + Vite 6 + React Router** SPA hosted on **Vercel** (`https://twiggy-genie-sigma-mauve.vercel.app`) with client-side rewrite rules in [`frontend/vercel.json`](frontend/vercel.json):
+
+- **Routing (`src/routes/AppRouter.jsx`):** Exposes 12 routes (`/`, `/login`, `/register`, `/home`, `/restaurants/:restaurantId`, `/menu`, `/cart`, `/order-preview`, `/orders`, `/orders/:orderId/tracking`, `/ai-chat`, `/profile`), guarding authenticated views while permitting public browsing on discovery/menu pages.
+- **API & SSE Transport (`src/services/`):**
+  - `api.js` configures Axios against `import.meta.env.VITE_API_BASE_URL` (defaulting to `http://127.0.0.1:8000` locally and `https://twiggy-genie-backend-13qy.onrender.com` on Vercel) and automatically attaches `Authorization: Bearer <token>`.
+  - `agentService.js` (`POST /api/agent/chat/stream`) and `orderService.js` (`GET /api/orders/{order_id}/stream`) consume Fetch SSE streams with `Authorization` headers to render incremental AI replies, live MCP tool-call traces, live cart sync, and real-time order progress updates.
+- **Global State (`src/context/AppContext.jsx`):** Manages persisted JWT session restoration (`/api/auth/me` + `/api/profile`), cart synchronization, theme selection (dark default + light theme), and toast notifications.
+
+---
+
 ## Data Models, Collections & Database Indexes
 
 MongoDB Atlas database `twiggy_genie` contains **10 collections** (`users`, `user_profiles`, `restaurants`, `dishes`, `carts`, `order_confirmations`, `orders`, `order_status_history`, `agent_sessions`, `agent_memories`):
@@ -167,10 +179,14 @@ MongoDB Atlas database `twiggy_genie` contains **10 collections** (`users`, `use
 
 ---
 
-## Architectural Trade-Offs & Production Deployment
+## Architectural Trade-Offs, Limitations & Production Deployment
 
 - **Unified FastAPI + MCP Process vs. Separate Microservices:** Running `/mcp` inside the same FastAPI process avoids network hops, duplicated validation logic, and multi-service hosting complexity on Render, at the cost of coupling backend and MCP scaling into one process.
 - **In-Process `ASGITransport` MCP Client for Gemini Agent:** `MCPToolClient` exercises the genuine FastMCP Streamable HTTP protocol + JWT `TwiggyTokenVerifier` stack without requiring loopback HTTP sockets inside serverless/container environments, while still isolating business rules in shared services.
+- **Current System Limitations:**
+  - **Render Free-Tier Cold Starts:** Idle backend instances spin down and can take ~30–50 seconds to answer the initial wake-up request.
+  - **Simulated Order Tracking & Checkout:** Order status transitions are simulated/persisted in MongoDB (`simulated_tracking: true`), and payment/refund gateways are not integrated (`refund_supported: false`).
+  - **External LLM Quotas:** Live Gemini inference (`gemini-3.5-flash-lite`) depends on upstream Google API availability and rate limits (`429` / `503` surfaced cleanly as structured errors after bounded retries).
 - **Live Production Deployment Topology:**
   - **Backend + MCP (`backend/`):** Deployed as a single **Render Web Service** (`https://twiggy-genie-backend-13qy.onrender.com`) running `uvicorn app.main:app --app-dir backend --host 0.0.0.0 --port $PORT`, exposing REST APIs, `/docs`, `/health`, `/health/database`, and authenticated `/mcp`.
   - **Database:** **MongoDB Atlas** (`twiggy_genie` cluster).

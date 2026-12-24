@@ -105,15 +105,22 @@ async def main() -> None:
 asyncio.run(main())
 ```
 
-### Connecting Other Streamable HTTP MCP Clients (e.g., MCP Inspector)
+### Connecting with MCP Inspector or Other Streamable HTTP Clients
 
-When configuring any Streamable HTTP-compatible MCP client:
+To inspect and invoke tools using **MCP Inspector** (or any Streamable HTTP-capable MCP client):
 
-- **Transport Type:** Streamable HTTP
-- **URL:** `https://twiggy-genie-backend-13qy.onrender.com/mcp`
-- **HTTP Header:** `Authorization: Bearer <TWIGGY_EVAL_TOKEN>`
+1. Generate an isolated `$TWIGGY_EVAL_TOKEN` using **Step 1** above (`POST /api/eval/token`).
+2. Start MCP Inspector (`npx @modelcontextprotocol/inspector`) or open your Streamable HTTP MCP client UI.
+3. Configure the connection:
+   - **Transport Type:** `Streamable HTTP`
+   - **URL:** `https://twiggy-genie-backend-13qy.onrender.com/mcp`
+   - **Custom Header:** `Authorization` → `Bearer <TWIGGY_EVAL_TOKEN>`
+4. Click **Connect**, then run **List Tools** (`tools/list`) to confirm all `8` tools appear.
+5. Safely test read-only tools before mutating state:
+   - `search_restaurants` with `{"city": "Bengaluru", "veg_only": true, "page_size": 3}`
+   - `get_menu` with `{"restaurant_id": "R001", "veg_type": "veg", "page_size": 5}`
 
-*(Note: Programmatic connection, `tools/list`, and tool execution have been verified directly via the official Python `mcp` SDK `streamable_http_client` against the live Render deployment.)*
+*(Note: Programmatic end-to-end verification against `https://twiggy-genie-backend-13qy.onrender.com/mcp` was executed with the official Python `mcp` SDK `streamable_http_client` above rather than an automated MCP Inspector GUI run.)*
 
 ---
 
