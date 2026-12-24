@@ -367,6 +367,8 @@ async function main() {
       `document.body.innerText.includes('Server Bill Breakdown') && !document.querySelector('button[aria-label*="Increase quantity"]')?.disabled`,
       25000
     );
+    await sleep(600);
+    await cdp.waitFor(`!document.querySelector('button[aria-label*="Increase quantity"]')?.disabled`, 25000);
     const v0 = await cdp.eval(`Number((document.body.innerText.match(/Cart v(\\d+)/) || [])[1] || 0)`);
     await cdp.eval(`document.querySelector('button[aria-label*="Increase quantity"]').click()`);
     await cdp.waitFor(
