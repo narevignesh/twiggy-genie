@@ -140,6 +140,7 @@ export default function Register() {
                         id="reg-name"
                         name="name"
                         type="text"
+                        autoComplete="name"
                         className="tg-input tg-input--with-icon"
                         placeholder="Nare Vignesh"
                         value={form.name}
@@ -159,6 +160,7 @@ export default function Register() {
                         id="reg-email"
                         name="email"
                         type="email"
+                        autoComplete="email"
                         className="tg-input tg-input--with-icon"
                         placeholder="you@example.com"
                         value={form.email}
@@ -178,6 +180,7 @@ export default function Register() {
                         id="reg-pass"
                         name="password"
                         type={showPass ? "text" : "password"}
+                        autoComplete="new-password"
                         className="tg-input tg-input--with-icon pe-5"
                         placeholder="Min 8 characters"
                         value={form.password}
@@ -205,6 +208,7 @@ export default function Register() {
                         id="reg-confirm"
                         name="confirmPassword"
                         type={showPass ? "text" : "password"}
+                        autoComplete="new-password"
                         className="tg-input tg-input--with-icon"
                         placeholder="Re-enter password"
                         value={form.confirmPassword}
@@ -223,6 +227,7 @@ export default function Register() {
                     <select
                       id="reg-city"
                       name="city"
+                      autoComplete="address-level2"
                       className="tg-input"
                       value={form.city}
                       onChange={(e) => updateField("city", e.target.value)}
@@ -293,6 +298,7 @@ export default function Register() {
                       id="reg-address"
                       name="deliveryAddress"
                       type="text"
+                      autoComplete="street-address"
                       className="tg-input"
                       placeholder="100 Feet Road, Indiranagar"
                       value={form.deliveryAddress}

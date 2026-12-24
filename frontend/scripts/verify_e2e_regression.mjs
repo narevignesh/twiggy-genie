@@ -104,7 +104,7 @@ class CDPClient {
         if (issue?.code === "FormElementMissingIdOrNameAttribute" || issue?.code === "GenericIssue") {
           const detail = JSON.stringify(issue.details || {});
           if (detail.includes("Form") || issue.code.includes("Form")) {
-            this.formIssues.push(issue);
+            this.formIssues.push({ route: this.currentRoute || "", issue });
           }
         }
       } else if (msg.method === "Network.requestWillBeSent") {
@@ -154,7 +154,11 @@ class CDPClient {
       awaitPromise: true,
     });
     if (res.exceptionDetails) {
-      throw new Error(res.exceptionDetails.text || "JS evaluation error");
+      throw new Error(
+        res.exceptionDetails.exception?.description ||
+          res.exceptionDetails.text ||
+          "JS evaluation error"
+      );
     }
     return res.result?.value;
   }
@@ -162,11 +166,15 @@ class CDPClient {
   async waitFor(fnExpr, timeoutMs = 20000) {
     const start = Date.now();
     while (Date.now() - start < timeoutMs) {
-      const value = await this.eval(fnExpr);
-      if (value) return value;
+      try {
+        const value = await this.eval(`Boolean(document.body) && (${fnExpr})`);
+        if (value) return value;
+      } catch {
+        // ignore transient errors during page navigation/unload
+      }
       await sleep(250);
     }
-    const snippet = await this.eval(`document.body.innerText.slice(0, 600)`);
+    const snippet = await this.eval(`(document.body?.innerText || '').slice(0, 600)`);
     throw new Error(`waitFor timeout (${fnExpr}). Page text: ${snippet}`);
   }
 
@@ -278,8 +286,14 @@ async function main() {
 
     await cdp.send("Page.enable");
     await cdp.send("Runtime.enable");
+    await cdp.send("DOM.enable");
     await cdp.send("Network.enable");
     await cdp.send("Audits.enable");
+    const origSend = cdp.send.bind(cdp);
+    cdp.send = async (m, p = {}) => {
+      if (m === "Page.navigate" && p.url) cdp.currentRoute = p.url;
+      return origSend(m, p);
+    };
 
     // -------------------------------------------------------------------------
     // TASK 1 & TASK 2A: Landing, Login & Register Form Accessibility + Refresh
@@ -340,19 +354,35 @@ async function main() {
     await cdp.waitFor(`Boolean(document.querySelector('button[aria-label*="Add "]'))`);
 
     await cdp.send("Page.navigate", { url: `${FRONTEND_URL}/menu?restaurantId=R001` });
-    await cdp.waitFor(`Boolean(document.querySelector('#menu-restaurant-select'))`);
+    await cdp.waitFor(
+      `Boolean(document.querySelector('#menu-restaurant-select')) && Boolean(document.querySelector('button[aria-label*="Add "]'))`,
+      25000
+    );
     const menuInputs = await cdp.auditFormControls("/menu");
 
     await cdp.eval(`document.querySelector('button[aria-label*="Add "]').click()`);
     await cdp.waitFor(`document.body.innerText.includes('Added to Cart')`);
     await cdp.send("Page.navigate", { url: `${FRONTEND_URL}/cart` });
-    await cdp.waitFor(`document.body.innerText.includes('Server Bill Breakdown')`);
+    await cdp.waitFor(
+      `document.body.innerText.includes('Server Bill Breakdown') && !document.querySelector('button[aria-label*="Increase quantity"]')?.disabled`,
+      25000
+    );
+    const v0 = await cdp.eval(`Number((document.body.innerText.match(/Cart v(\\d+)/) || [])[1] || 0)`);
     await cdp.eval(`document.querySelector('button[aria-label*="Increase quantity"]').click()`);
-    await cdp.waitFor(`document.body.innerText.includes('Cart v2')`);
+    await cdp.waitFor(
+      `document.body.innerText.includes('Cart v' + ${v0 + 1}) && !document.querySelector('button[aria-label*="Decrease quantity"]')?.disabled`,
+      25000
+    );
     await cdp.eval(`document.querySelector('button[aria-label*="Decrease quantity"]').click()`);
-    await cdp.waitFor(`document.body.innerText.includes('Cart v3')`);
+    await cdp.waitFor(
+      `document.body.innerText.includes('Cart v' + ${v0 + 2}) && !document.querySelector('button[aria-label*="Increase quantity"]')?.disabled`,
+      25000
+    );
     await cdp.send("Page.reload");
-    await cdp.waitFor(`document.body.innerText.includes('Server Bill Breakdown')`);
+    await cdp.waitFor(
+      `document.body.innerText.includes('Server Bill Breakdown') && !document.querySelector('button[aria-label*="Increase quantity"]')?.disabled`,
+      25000
+    );
 
     // Order Preview check (no order placed)
     await cdp.clickText("button", "Preview Order");
@@ -361,7 +391,10 @@ async function main() {
 
     // Cart remove item check
     await cdp.send("Page.navigate", { url: `${FRONTEND_URL}/cart` });
-    await cdp.waitFor(`Boolean(document.querySelector('button[aria-label*="Remove "]'))`);
+    await cdp.waitFor(
+      `Boolean(document.querySelector('button[aria-label*="Remove "]')) && !document.querySelector('button[aria-label*="Remove "]')?.disabled`,
+      25000
+    );
     await cdp.eval(`document.querySelector('button[aria-label*="Remove "]').click()`);
     await cdp.waitFor(`document.body.innerText.includes('Your cart is empty')`);
 
@@ -427,8 +460,22 @@ async function main() {
     };
 
     // -------------------------------------------------------------------------
-    // TASK 4: AI Genie 8 Scenarios (Live /ai-chat SSE with isolated eval account)
+    // TASK 4: AI Genie 8 Scenarios (Live /ai-chat SSE with fresh isolated eval account)
     // -------------------------------------------------------------------------
+    const chatEvalResp = await fetch(`${BACKEND_URL}/api/eval/token`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        diet: "veg",
+        allergens: ["peanuts"],
+        city: "Bengaluru",
+        budget: 500,
+      }),
+    });
+    if (!chatEvalResp.ok) throw new Error(`/api/eval/token (chat) failed: ${chatEvalResp.status}`);
+    const { token: chatToken } = await chatEvalResp.json();
+    await cdp.eval(`localStorage.setItem('twiggy_genie_access_token', ${JSON.stringify(chatToken)})`);
+
     await cdp.send("Page.navigate", { url: `${FRONTEND_URL}/ai-chat` });
     await cdp.waitFor(`Boolean(document.querySelector('#ai-chat-message'))`, 20000);
     const aiChatInputs = await cdp.auditFormControls("/ai-chat");
@@ -446,6 +493,7 @@ async function main() {
       const reply = await cdp.eval(
         `Array.from(document.querySelectorAll('.tg-assistant-bubble')).pop()?.innerText || ''`
       );
+      await sleep(800);
       return reply;
     };
 
@@ -465,17 +513,17 @@ async function main() {
     const s7 = await runChatTurn("Order something nice.");
     // 8. Verify vague reply does NOT place an order
     const ordersBeforeVague = await fetch(`${BACKEND_URL}/api/orders?page=1&page_size=20`, {
-      headers: { Authorization: `Bearer ${evalToken}` },
+      headers: { Authorization: `Bearer ${chatToken}` },
     }).then((r) => r.json());
     const s8 = await runChatTurn("okay");
     const ordersAfterVague = await fetch(`${BACKEND_URL}/api/orders?page=1&page_size=20`, {
-      headers: { Authorization: `Bearer ${evalToken}` },
+      headers: { Authorization: `Bearer ${chatToken}` },
     }).then((r) => r.json());
 
     // Clear isolated cart
     await fetch(`${BACKEND_URL}/api/cart`, {
       method: "DELETE",
-      headers: { Authorization: `Bearer ${evalToken}` },
+      headers: { Authorization: `Bearer ${chatToken}` },
     });
 
     const markdownCheck = await cdp.eval(`(() => {
@@ -510,6 +558,18 @@ async function main() {
       },
     };
 
+    for (const entry of cdp.formIssues) {
+      const nid = entry.issue?.details?.genericIssueDetails?.violatingNodeId;
+      if (nid) {
+        try {
+          const desc = await cdp.send("DOM.describeNode", { backendNodeId: nid });
+          entry.node = `${desc.node.nodeName} ${JSON.stringify(desc.node.attributes)}`;
+        } catch {
+          // ignore stale node ids from earlier routes
+        }
+      }
+    }
+
     report.task1_accessibility = {
       passed: cdp.formIssues.length === 0,
       auditedControls: {
@@ -522,6 +582,7 @@ async function main() {
         aiChatInputs,
       },
       devToolsFormIssuesCount: cdp.formIssues.length,
+      devToolsFormIssues: cdp.formIssues,
     };
 
     // Filter only the intentional invalid-tracking 404 console message when checking unexpected errors

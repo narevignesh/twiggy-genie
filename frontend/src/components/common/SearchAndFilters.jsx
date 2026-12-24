@@ -20,6 +20,7 @@ export function SearchBar({
           id={inputId}
           name={name}
           type="search"
+          autoComplete="off"
           className="tg-input tg-input--with-icon"
           value={value}
           onChange={(e) => onChange(e.target.value)}

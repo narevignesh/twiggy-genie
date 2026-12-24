@@ -344,6 +344,7 @@ export default function Profile() {
               id="profile-city"
               name="city"
               type="text"
+              autoComplete="address-level2"
               className="tg-input"
               value={draft.city}
               onChange={(e) => setDraft({ ...draft, city: e.target.value })}
@@ -357,6 +358,7 @@ export default function Profile() {
               id="profile-address"
               name="deliveryAddress"
               type="text"
+              autoComplete="street-address"
               className="tg-input"
               value={draft.deliveryAddress}
               onChange={(e) => setDraft({ ...draft, deliveryAddress: e.target.value })}
